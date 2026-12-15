@@ -103,7 +103,6 @@ agent-tracker-mcp/
 ├── tests/
 │   └── test_tracker.py      # Unit, Hub/Client runtime, and installer tests
 ├── pyproject.toml           # Hatchling build config & project scripts
-├── tracker-ui               # Linux shell helper to open the dashboard URL
 └── uv.lock                  # Reproducible dependency lockfile
 ```
 
