@@ -213,6 +213,36 @@ def _prompt_targets(clients: list[tuple[str, Path, bool]]) -> list[tuple[str, Pa
     return selected
 
 
+def _dashboard_url() -> tuple[str, str]:
+    """Return (friendly_url, fallback_url) based on environment configuration."""
+    host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or "tracker.localhost"
+    raw_port = os.environ.get("AGENT_TRACKER_PORT", "8765").strip()
+    try:
+        port = int(raw_port)
+    except ValueError:
+        port = 8765
+    return f"http://{host}:{port}", f"http://127.0.0.1:{port}"
+
+
+def _print_dashboard_summary(
+    *,
+    launcher_installed: bool,
+    launcher_path: Path | None = None,
+    launcher_in_path: bool = True,
+) -> None:
+    """Print clear post-install instructions for opening the Web Dashboard."""
+    friendly_url, fallback_url = _dashboard_url()
+    print("\nNext steps:")
+    print("  1. Reload/restart your MCP client so 'agent-tracker' is loaded.")
+    print("  2. Open the dashboard once a workflow starts:")
+    if launcher_installed:
+        if launcher_in_path:
+            print(f"     - Command : {UI_COMMAND_NAME}   (run directly without './')")
+        elif launcher_path is not None:
+            print(f"     - Command : {launcher_path}   (or add {launcher_path.parent} to PATH)")
+    print(f"     - URL     : {friendly_url}  (fallback: {fallback_url})")
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for `agent-tracker-install`."""
     parser = argparse.ArgumentParser(
@@ -301,13 +331,23 @@ def main(argv: list[str] | None = None) -> int:
                 bak_note = f" (backup: {backup_path})" if backup_path else ""
                 print(f"{prefix}[OK] {label} ({path}): {status}{bak_note}.")
 
+    launcher_path: Path | None = None
+    launcher_in_path = True
     if not args.no_launcher:
         launcher_path = install_ui_launcher(args.bin_dir, dry_run=args.dry_run)
         prefix = "[DRY-RUN] " if args.dry_run else ""
         print(f"{prefix}[OK] Global UI command installed: {launcher_path}")
         path_entries = [Path(p).expanduser().resolve() for p in os.environ.get("PATH", "").split(os.pathsep) if p]
-        if launcher_path.parent.resolve() not in path_entries:
+        launcher_in_path = launcher_path.parent.resolve() in path_entries
+        if not launcher_in_path:
             print(f"[INFO] Add {launcher_path.parent} to your PATH to run '{UI_COMMAND_NAME}' from anywhere.")
+
+    if targets or not args.no_launcher:
+        _print_dashboard_summary(
+            launcher_installed=not args.no_launcher,
+            launcher_path=launcher_path,
+            launcher_in_path=launcher_in_path,
+        )
 
     return exit_code
 

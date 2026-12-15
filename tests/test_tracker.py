@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import time
 import unittest
 import urllib.request
+from contextlib import redirect_stdout
 from pathlib import Path
 
-from agent_tracker_mcp.installer import build_server_entry, install_to_config, install_ui_launcher
+from agent_tracker_mcp.installer import (
+    build_server_entry,
+    install_to_config,
+    install_ui_launcher,
+    main as installer_main,
+)
 from agent_tracker_mcp.server import TrackerRuntime
 from agent_tracker_mcp.state import WorkflowStore
 
@@ -329,6 +336,22 @@ class InstallerTests(unittest.TestCase):
             content = launcher.read_text(encoding="utf-8")
             self.assertIn("tracker.localhost", content)
             self.assertTrue(launcher.stat().st_mode & 0o111)
+
+    def test_main_prints_dashboard_access_info(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = Path(tmpdir) / "mcp_config.json"
+            bin_dir = Path(tmpdir) / "bin"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = installer_main(
+                    ["--config", str(cfg_path), "--bin-dir", str(bin_dir), "--dry-run"]
+                )
+            self.assertEqual(rc, 0)
+            output = buf.getvalue()
+            self.assertIn("Next steps:", output)
+            self.assertIn("gemini-tracker-dashboard", output)
+            self.assertIn("http://tracker.localhost:8765", output)
+            self.assertIn("http://127.0.0.1:8765", output)
 
 
 if __name__ == "__main__":
