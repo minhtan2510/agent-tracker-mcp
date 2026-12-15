@@ -1,0 +1,384 @@
+"""Hub/Client HTTP + SSE server runtime for the Agent Tracker dashboard."""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import threading
+import urllib.error
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from agent_tracker_mcp.state import WorkflowStore
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_DISPLAY_HOST = "tracker.localhost"
+DEFAULT_PORT = 8765
+DEFAULT_SSE_HEARTBEAT = 15.0
+
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+_DASHBOARD_PATH = _STATIC_DIR / "dashboard.html"
+
+_MUTATING_ACTIONS = {
+    "init_workflow",
+    "update_step",
+    "add_step",
+    "log_event",
+    "report_file_activity",
+    "finish_workflow",
+}
+
+
+def get_config_from_env() -> tuple[str, int, float]:
+    """Read host, port, and SSE heartbeat interval from environment variables."""
+    host = os.environ.get("AGENT_TRACKER_HOST", DEFAULT_HOST).strip() or DEFAULT_HOST
+
+    raw_port = os.environ.get("AGENT_TRACKER_PORT", str(DEFAULT_PORT)).strip()
+    try:
+        port = int(raw_port)
+    except ValueError:
+        port = DEFAULT_PORT
+
+    raw_hb = os.environ.get("AGENT_TRACKER_SSE_HEARTBEAT", str(DEFAULT_SSE_HEARTBEAT)).strip()
+    try:
+        heartbeat = max(1.0, float(raw_hb))
+    except ValueError:
+        heartbeat = DEFAULT_SSE_HEARTBEAT
+
+    return host, port, heartbeat
+
+
+class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer configured for fast restart and non-blocking daemon threads."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class TrackerRuntime:
+    """Manages Hub HTTP/SSE server lifecycle and automatic Client RPC fallback."""
+
+    def __init__(
+        self,
+        host: str | None = None,
+        port: int | None = None,
+        sse_heartbeat: float | None = None,
+        store: WorkflowStore | None = None,
+    ) -> None:
+        env_host, env_port, env_hb = get_config_from_env()
+        self.host = host if host is not None else env_host
+        self.port = port if port is not None else env_port
+        self.sse_heartbeat = sse_heartbeat if sse_heartbeat is not None else env_hb
+
+        env_display = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip()
+        self.display_host = env_display or (
+            DEFAULT_DISPLAY_HOST if self.host in ("127.0.0.1", "localhost") else self.host
+        )
+
+        self.store = store if store is not None else WorkflowStore()
+        self._lifecycle_lock = threading.Lock()
+        self._clients_lock = threading.Lock()
+        self._sse_clients: list[queue.Queue[str]] = []
+        self._stop_event = threading.Event()
+
+        self._server: _ReusableThreadingHTTPServer | None = None
+        self._server_thread: threading.Thread | None = None
+        self._is_hub = False
+
+    @property
+    def is_hub(self) -> bool:
+        """Return True if this runtime owns the local HTTP/SSE Hub server."""
+        return self._is_hub
+
+    @property
+    def _internal_url(self) -> str:
+        """Return the direct loopback URL used for internal Hub/Client RPC."""
+        return f"http://{self.host}:{self.port}"
+
+    @property
+    def dashboard_url(self) -> str:
+        """Return the friendly HTTP URL of the dashboard."""
+        return f"http://{self.display_host}:{self.port}"
+
+    def _load_dashboard_html(self) -> bytes:
+        """Load the dashboard HTML from disk."""
+        if _DASHBOARD_PATH.is_file():
+            return _DASHBOARD_PATH.read_bytes()
+        return b"<html><body><h1>Dashboard template missing.</h1></body></html>"
+
+    def broadcast_state(self) -> None:
+        """Push the latest workflow snapshot to all connected SSE clients."""
+        payload = json.dumps(self.store.get_snapshot(), ensure_ascii=False)
+        with self._clients_lock:
+            clients = list(self._sse_clients)
+        for client_q in clients:
+            try:
+                client_q.put_nowait(payload)
+            except queue.Full:
+                # Drop oldest buffered frame so slow tabs stay near real-time.
+                try:
+                    client_q.get_nowait()
+                    client_q.put_nowait(payload)
+                except (queue.Empty, queue.Full):
+                    pass
+
+    def _dispatch_local(self, action: str, params: dict[str, Any]) -> Any:
+        """Execute a store action locally and broadcast SSE updates when mutated."""
+        if action == "init_workflow":
+            wf_id, summary = self.store.init_workflow(
+                task_title=params["task_title"],
+                step_titles=params["step_titles"],
+                default_agent=params.get("default_agent", "MainAgent"),
+                workflow_id=params.get("workflow_id"),
+            )
+            result: Any = {"workflow_id": wf_id, "workflow": summary}
+        elif action == "update_step":
+            result = self.store.update_step(
+                workflow_id=params.get("workflow_id"),
+                step_index=int(params["step_index"]),
+                status=params["status"],
+                detail=params.get("detail", ""),
+                agent_name=params.get("agent_name", ""),
+                parent_agent=params.get("parent_agent", ""),
+                active_file=params.get("active_file", ""),
+                file_action=params.get("file_action", ""),
+            )
+        elif action == "report_file_activity":
+            result = self.store.report_file_activity(
+                workflow_id=params.get("workflow_id"),
+                agent_name=params.get("agent_name", ""),
+                action=params["action"],
+                file_path=params["file_path"],
+                detail=params.get("detail", ""),
+                parent_agent=params.get("parent_agent", ""),
+            )
+        elif action == "add_step":
+            after_step = params.get("after_step")
+            result = self.store.add_step(
+                workflow_id=params.get("workflow_id"),
+                title=params["title"],
+                agent_name=params.get("agent_name", ""),
+                after_step=int(after_step) if after_step is not None else None,
+            )
+        elif action == "log_event":
+            result = self.store.log_event(
+                workflow_id=params.get("workflow_id"),
+                message=params["message"],
+                level=params.get("level", "info"),
+                agent_name=params.get("agent_name", ""),
+            )
+        elif action == "finish_workflow":
+            result = self.store.finish_workflow(
+                workflow_id=params.get("workflow_id"),
+                status=params.get("status", "done"),
+                summary=params.get("summary", ""),
+            )
+        elif action == "get_workflow_state":
+            result = self.store.get_workflow_state(workflow_id=params.get("workflow_id"))
+        elif action == "get_snapshot":
+            result = self.store.get_snapshot()
+        else:
+            raise ValueError(f"Unknown action '{action}'.")
+
+        if action in _MUTATING_ACTIONS:
+            self.broadcast_state()
+        return result
+
+    def _make_handler(self) -> type[BaseHTTPRequestHandler]:
+        """Create an HTTP request handler bound to this TrackerRuntime instance."""
+        runtime = self
+
+        class DashboardHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: Any) -> None:
+                # Suppress stdout/stderr HTTP logs so MCP stdio JSON-RPC stays clean.
+                pass
+
+            def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(status_code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                path = self.path.split("?", 1)[0]
+                if path == "/":
+                    body = runtime._load_dashboard_html()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif path == "/api/state":
+                    self._send_json(200, runtime.store.get_snapshot())
+                elif path == "/events":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Connection", "keep-alive")
+                    self.end_headers()
+
+                    client_q: queue.Queue[str] = queue.Queue(maxsize=64)
+                    with runtime._clients_lock:
+                        runtime._sse_clients.append(client_q)
+                    try:
+                        initial = json.dumps(runtime.store.get_snapshot(), ensure_ascii=False)
+                        self.wfile.write(f"data: {initial}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+
+                        while not runtime._stop_event.is_set():
+                            try:
+                                data = client_q.get(timeout=runtime.sse_heartbeat)
+                                self.wfile.write(f"data: {data}\n\n".encode("utf-8"))
+                                self.wfile.flush()
+                            except queue.Empty:
+                                self.wfile.write(b": ping\n\n")
+                                self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+                    finally:
+                        with runtime._clients_lock:
+                            if client_q in runtime._sse_clients:
+                                runtime._sse_clients.remove(client_q)
+                else:
+                    self._send_json(404, {"ok": False, "error": "Not found"})
+
+            def do_POST(self) -> None:
+                path = self.path.split("?", 1)[0]
+                if path not in ("/api/rpc", "/api/activity"):
+                    self._send_json(404, {"ok": False, "error": "Not found"})
+                    return
+
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    self._send_json(400, {"ok": False, "error": "Invalid Content-Length"})
+                    return
+
+                raw_body = self.rfile.read(content_length)
+                try:
+                    req = json.loads(raw_body.decode("utf-8"))
+                    if not isinstance(req, dict):
+                        raise ValueError("JSON body must be an object")
+                    if path == "/api/rpc":
+                        action = req["action"]
+                        params = req.get("params") or {}
+                        if not isinstance(params, dict):
+                            raise ValueError("params must be an object")
+                    else:
+                        action = "report_file_activity"
+                        params = req
+                except (UnicodeDecodeError, json.JSONDecodeError, KeyError, ValueError) as exc:
+                    self._send_json(400, {"ok": False, "error": f"Bad request payload: {exc}"})
+                    return
+
+                try:
+                    result = runtime._dispatch_local(action, params)
+                except (KeyError, IndexError, ValueError) as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                    return
+                except Exception as exc:  # pragma: no cover - defensive guard
+                    self._send_json(500, {"ok": False, "error": f"Internal error: {exc}"})
+                    return
+
+                self._send_json(200, {"ok": True, "result": result})
+
+        return DashboardHandler
+
+    def start(self) -> bool:
+        """Try to start the local Hub server; return True if Hub, False if Client mode."""
+        with self._lifecycle_lock:
+            if self._is_hub and self._server is not None:
+                return True
+
+            self._stop_event.clear()
+            try:
+                server = _ReusableThreadingHTTPServer((self.host, self.port), self._make_handler())
+            except OSError:
+                self._server = None
+                self._server_thread = None
+                self._is_hub = False
+                return False
+
+            # Update port in case caller passed port=0 for ephemeral port assignment.
+            self.port = int(server.server_address[1])
+            self._server = server
+            self._is_hub = True
+            self._server_thread = threading.Thread(
+                target=server.serve_forever,
+                name="agent-tracker-hub",
+                daemon=True,
+            )
+            self._server_thread.start()
+            if os.environ.get("AGENT_TRACKER_OPEN_BROWSER", "").strip().lower() in ("1", "true", "yes"):
+                threading.Thread(
+                    target=webbrowser.open,
+                    args=(self.dashboard_url,),
+                    name="agent-tracker-browser",
+                    daemon=True,
+                ).start()
+            return True
+
+    def shutdown(self) -> None:
+        """Stop the Hub server and close all active SSE connections."""
+        with self._lifecycle_lock:
+            self._stop_event.set()
+            if self._server is not None:
+                self._server.shutdown()
+                self._server.server_close()
+                self._server = None
+            if self._server_thread is not None:
+                self._server_thread.join(timeout=2.0)
+                self._server_thread = None
+            with self._clients_lock:
+                self._sse_clients.clear()
+            self._is_hub = False
+
+    def _post_rpc_to_hub(self, action: str, params: dict[str, Any]) -> Any:
+        """Forward an RPC call to an existing Hub process over HTTP."""
+        url = f"{self._internal_url}/api/rpc"
+        body = json.dumps({"action": action, "params": params}, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                resp_data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raw_err = exc.read().decode("utf-8", errors="replace")
+            try:
+                err_json = json.loads(raw_err)
+                raise RuntimeError(err_json.get("error", raw_err)) from exc
+            except json.JSONDecodeError as parse_exc:
+                raise RuntimeError(f"Hub HTTP {exc.code}: {raw_err}") from parse_exc
+
+        if not resp_data.get("ok"):
+            raise RuntimeError(resp_data.get("error", "Unknown RPC error"))
+        return resp_data.get("result")
+
+    def call(self, action: str, params: dict[str, Any] | None = None) -> Any:
+        """Execute an action via Hub locally or over HTTP, failing over if Hub died."""
+        payload = params or {}
+        if self._is_hub:
+            return self._dispatch_local(action, payload)
+
+        try:
+            return self._post_rpc_to_hub(action, payload)
+        except (urllib.error.URLError, ConnectionError, OSError):
+            # Hub may have exited; attempt to promote this process to Hub.
+            if self.start():
+                return self._dispatch_local(action, payload)
+            # Another sibling process won the Hub race; retry RPC once.
+            return self._post_rpc_to_hub(action, payload)

@@ -1,0 +1,540 @@
+"""Thread-safe in-memory workflow state store."""
+
+from __future__ import annotations
+
+import copy
+import threading
+import time
+import uuid
+from datetime import datetime
+from typing import Any
+
+MAX_WORKFLOWS = 50
+MAX_LOGS_PER_WORKFLOW = 500
+MAX_FILE_ACTIVITIES_PER_WORKFLOW = 300
+
+VALID_STEP_STATUSES = ("pending", "running", "done", "error", "skipped")
+VALID_LOG_LEVELS = ("info", "success", "warn", "error")
+VALID_WORKFLOW_STATUSES = ("running", "done", "error")
+VALID_FILE_ACTIONS = ("read", "edit", "write", "search", "delete")
+
+_TERMINAL_STEP_STATUSES = {"done", "error", "skipped"}
+
+
+def _now_str() -> str:
+    """Return local wall-clock time formatted as HH:MM:SS."""
+    return datetime.now().strftime("%H:%M:%S")
+
+
+def _compute_duration(started_ts: float | None, finished_ts: float | None) -> float | None:
+    """Compute elapsed seconds between two epoch timestamps."""
+    if started_ts is None or finished_ts is None:
+        return None
+    return round(max(0.0, finished_ts - started_ts), 3)
+
+
+def _status_to_log_level(status: str) -> str:
+    """Map step or workflow status to a structured log level."""
+    if status == "done":
+        return "success"
+    if status == "error":
+        return "error"
+    if status == "skipped":
+        return "warn"
+    return "info"
+
+
+class WorkflowStore:
+    """Thread-safe in-memory store for multiple concurrent and historical workflows."""
+
+    def __init__(
+        self,
+        max_workflows: int = MAX_WORKFLOWS,
+        max_logs_per_workflow: int = MAX_LOGS_PER_WORKFLOW,
+        max_file_activities_per_workflow: int = MAX_FILE_ACTIVITIES_PER_WORKFLOW,
+    ) -> None:
+        self._lock = threading.RLock()
+        self._max_workflows = max(1, max_workflows)
+        self._max_logs_per_workflow = max(1, max_logs_per_workflow)
+        self._max_file_activities_per_workflow = max(1, max_file_activities_per_workflow)
+        # Insertion-ordered dict; newest workflow is placed at the front when initialized.
+        self._workflows: dict[str, dict[str, Any]] = {}
+        self._active_workflow_id: str | None = None
+
+    def _ensure_agent_unlocked(
+        self,
+        workflow: dict[str, Any],
+        agent_name: str,
+        parent_agent: str = "",
+        ts: str | None = None,
+    ) -> dict[str, Any]:
+        """Ensure an agent node exists in the workflow's agent map and return it."""
+        default_agent = workflow.get("default_agent", "MainAgent")
+        name = (agent_name or "").strip() or default_agent
+        parent = (parent_agent or "").strip()
+        if parent == name:
+            parent = ""
+
+        agents = workflow.setdefault("agents", {})
+        if parent and parent not in agents:
+            self._ensure_agent_unlocked(workflow, parent, ts=ts)
+
+        if name not in agents:
+            agents[name] = {
+                "name": name,
+                "parent": parent or None,
+                "status": "pending",
+                "current_step_id": None,
+                "current_step_title": "",
+                "current_detail": "",
+                "active_file": "",
+                "active_action": "",
+                "updated_at": ts or _now_str(),
+            }
+        elif parent:
+            agents[name]["parent"] = parent
+
+        return agents[name]
+
+    def _append_file_activity_unlocked(
+        self,
+        workflow: dict[str, Any],
+        agent_name: str,
+        action: str,
+        file_path: str,
+        detail: str = "",
+        parent_agent: str = "",
+        ts: str | None = None,
+    ) -> dict[str, Any]:
+        """Record a file activity event and update the agent's active file state."""
+        ts_str = ts or _now_str()
+        clean_path = file_path.strip()
+        agent_rec = self._ensure_agent_unlocked(
+            workflow,
+            agent_name,
+            parent_agent=parent_agent,
+            ts=ts_str,
+        )
+        entry = {
+            "id": f"act-{uuid.uuid4().hex[:8]}",
+            "ts": ts_str,
+            "agent": agent_rec["name"],
+            "parent_agent": agent_rec["parent"] or "",
+            "action": action,
+            "file_path": clean_path,
+            "detail": detail.strip() if detail else "",
+        }
+        activities = workflow.setdefault("file_activities", [])
+        activities.append(entry)
+        if len(activities) > self._max_file_activities_per_workflow:
+            del activities[: len(activities) - self._max_file_activities_per_workflow]
+
+        agent_rec["active_file"] = clean_path
+        agent_rec["active_action"] = action
+        agent_rec["updated_at"] = ts_str
+        if detail and detail.strip():
+            agent_rec["current_detail"] = detail.strip()
+        if agent_rec["status"] == "pending":
+            agent_rec["status"] = "running"
+
+        return entry
+
+    def _append_log(
+        self,
+        workflow: dict[str, Any],
+        message: str,
+        level: str = "info",
+        agent_name: str = "",
+        ts: str | None = None,
+    ) -> None:
+        """Append a structured log entry while enforcing the per-workflow cap."""
+        entry = {
+            "ts": ts or _now_str(),
+            "level": level if level in VALID_LOG_LEVELS else "info",
+            "agent": agent_name or workflow.get("default_agent", "MainAgent"),
+            "message": message,
+        }
+        logs = workflow["logs"]
+        logs.append(entry)
+        if len(logs) > self._max_logs_per_workflow:
+            del logs[: len(logs) - self._max_logs_per_workflow]
+
+    def _resolve_workflow_unlocked(self, workflow_id: str | None) -> dict[str, Any]:
+        """Resolve a workflow by ID, falling back to the active workflow."""
+        target_id = workflow_id or self._active_workflow_id
+        if not target_id or target_id not in self._workflows:
+            raise KeyError("No matching workflow found. Call init_workflow first.")
+        return self._workflows[target_id]
+
+    def _summarize_workflow(self, workflow: dict[str, Any]) -> dict[str, Any]:
+        """Build a lightweight copy of a workflow including derived counters."""
+        data = copy.deepcopy(workflow)
+        steps = data["steps"]
+        done_count = sum(1 for s in steps if s["status"] in ("done", "skipped"))
+        error_count = sum(1 for s in steps if s["status"] == "error")
+        running_count = sum(1 for s in steps if s["status"] == "running")
+        data["total_steps"] = len(steps)
+        data["completed_steps"] = done_count
+        data["error_steps"] = error_count
+        data["running_steps"] = running_count
+        return data
+
+    def init_workflow(
+        self,
+        task_title: str,
+        step_titles: list[str],
+        default_agent: str = "MainAgent",
+        workflow_id: str | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        """Initialize a new workflow and set it as active."""
+        if not task_title or not task_title.strip():
+            raise ValueError("task_title must not be empty.")
+        if not step_titles:
+            raise ValueError("step_titles must contain at least one step.")
+
+        now_str = _now_str()
+        now_ts = time.time()
+        wf_id = (workflow_id or "").strip() or f"wf-{uuid.uuid4().hex[:8]}"
+        agent = (default_agent or "").strip() or "MainAgent"
+
+        steps = [
+            {
+                "id": i + 1,
+                "agent": agent,
+                "title": str(title),
+                "status": "pending",
+                "detail": "Waiting...",
+                "updated_at": now_str,
+                "started_ts": None,
+                "finished_ts": None,
+                "duration_sec": None,
+            }
+            for i, title in enumerate(step_titles)
+        ]
+
+        workflow = {
+            "id": wf_id,
+            "task_title": task_title.strip(),
+            "default_agent": agent,
+            "status": "running",
+            "summary": "",
+            "created_at": now_str,
+            "updated_at": now_str,
+            "started_ts": now_ts,
+            "finished_ts": None,
+            "duration_sec": None,
+            "steps": steps,
+            "agents": {},
+            "file_activities": [],
+            "logs": [],
+        }
+        self._ensure_agent_unlocked(workflow, agent, ts=now_str)
+        self._append_log(
+            workflow,
+            f"Initialized workflow '{workflow['task_title']}' with {len(steps)} steps.",
+            level="info",
+            agent_name=agent,
+            ts=now_str,
+        )
+
+        with self._lock:
+            if wf_id in self._workflows:
+                del self._workflows[wf_id]
+            # Keep newest workflows first by rebuilding insertion order.
+            self._workflows = {wf_id: workflow, **self._workflows}
+            self._active_workflow_id = wf_id
+            while len(self._workflows) > self._max_workflows:
+                oldest_id = next(reversed(self._workflows))
+                if oldest_id == self._active_workflow_id and len(self._workflows) > 1:
+                    break
+                del self._workflows[oldest_id]
+
+            return wf_id, self._summarize_workflow(workflow)
+
+    def update_step(
+        self,
+        workflow_id: str | None,
+        step_index: int,
+        status: str,
+        detail: str = "",
+        agent_name: str = "",
+        parent_agent: str = "",
+        active_file: str = "",
+        file_action: str = "",
+    ) -> dict[str, Any]:
+        """Update a step's status, timing metrics, agent hierarchy, and optional file activity."""
+        if status not in VALID_STEP_STATUSES:
+            raise ValueError(f"Invalid status '{status}'. Must be one of {VALID_STEP_STATUSES}.")
+
+        clean_file = (active_file or "").strip()
+        resolved_action = (file_action or "").strip().lower() or "read"
+        if clean_file and resolved_action not in VALID_FILE_ACTIONS:
+            raise ValueError(
+                f"Invalid file_action '{resolved_action}'. Must be one of {VALID_FILE_ACTIONS}."
+            )
+
+        now_str = _now_str()
+        now_ts = time.time()
+
+        with self._lock:
+            workflow = self._resolve_workflow_unlocked(workflow_id)
+            steps = workflow["steps"]
+            if step_index < 1 or step_index > len(steps):
+                raise IndexError(f"step_index {step_index} is out of range (1..{len(steps)}).")
+
+            step = steps[step_index - 1]
+            prev_status = step["status"]
+            step["status"] = status
+            step["updated_at"] = now_str
+            if detail:
+                step["detail"] = detail
+            if agent_name:
+                step["agent"] = agent_name
+
+            if status == "running":
+                if step["started_ts"] is None or prev_status in _TERMINAL_STEP_STATUSES:
+                    step["started_ts"] = now_ts
+                    step["finished_ts"] = None
+                    step["duration_sec"] = None
+            elif status == "pending":
+                step["started_ts"] = None
+                step["finished_ts"] = None
+                step["duration_sec"] = None
+            elif status in _TERMINAL_STEP_STATUSES:
+                if step["started_ts"] is None:
+                    step["started_ts"] = now_ts
+                step["finished_ts"] = now_ts
+                step["duration_sec"] = _compute_duration(step["started_ts"], step["finished_ts"])
+
+            workflow["updated_at"] = now_str
+            if workflow["status"] in ("done", "error") and status == "running":
+                workflow["status"] = "running"
+                workflow["finished_ts"] = None
+                workflow["duration_sec"] = None
+
+            agent_rec = self._ensure_agent_unlocked(
+                workflow,
+                step["agent"],
+                parent_agent=parent_agent,
+                ts=now_str,
+            )
+            agent_rec["current_step_id"] = step["id"]
+            agent_rec["current_step_title"] = step["title"]
+            agent_rec["current_detail"] = step["detail"]
+            agent_rec["updated_at"] = now_str
+
+            owned_statuses = [s["status"] for s in steps if s["agent"] == agent_rec["name"]]
+            if status == "running" or "running" in owned_statuses:
+                agent_rec["status"] = "running"
+            elif status == "error" or "error" in owned_statuses:
+                agent_rec["status"] = "error"
+            elif any(st in ("done", "skipped") for st in owned_statuses):
+                agent_rec["status"] = "done"
+            else:
+                agent_rec["status"] = "pending"
+
+            if clean_file:
+                self._append_file_activity_unlocked(
+                    workflow,
+                    agent_rec["name"],
+                    resolved_action,
+                    clean_file,
+                    detail=detail or step["title"],
+                    parent_agent=parent_agent,
+                    ts=now_str,
+                )
+
+            msg_detail = detail or step["title"]
+            self._append_log(
+                workflow,
+                f"Step {step_index} -> {status.upper()}: {msg_detail}",
+                level=_status_to_log_level(status),
+                agent_name=step["agent"],
+                ts=now_str,
+            )
+            return copy.deepcopy(step)
+
+    def add_step(
+        self,
+        workflow_id: str | None,
+        title: str,
+        agent_name: str = "",
+        after_step: int | None = None,
+    ) -> dict[str, Any]:
+        """Insert a new pending step at the end or after a specific step index."""
+        if not title or not title.strip():
+            raise ValueError("title must not be empty.")
+
+        now_str = _now_str()
+        with self._lock:
+            workflow = self._resolve_workflow_unlocked(workflow_id)
+            steps = workflow["steps"]
+
+            if after_step is None:
+                insert_pos = len(steps)
+            else:
+                if after_step < 0 or after_step > len(steps):
+                    raise IndexError(f"after_step {after_step} is out of range (0..{len(steps)}).")
+                insert_pos = after_step
+
+            agent = (agent_name or "").strip() or workflow.get("default_agent", "MainAgent")
+            new_step = {
+                "id": insert_pos + 1,
+                "agent": agent,
+                "title": title.strip(),
+                "status": "pending",
+                "detail": "Waiting...",
+                "updated_at": now_str,
+                "started_ts": None,
+                "finished_ts": None,
+                "duration_sec": None,
+            }
+            steps.insert(insert_pos, new_step)
+            for idx, step in enumerate(steps):
+                step["id"] = idx + 1
+
+            workflow["updated_at"] = now_str
+            self._ensure_agent_unlocked(workflow, agent, ts=now_str)
+            self._append_log(
+                workflow,
+                f"Added step {new_step['id']}: {new_step['title']}",
+                level="info",
+                agent_name=agent,
+                ts=now_str,
+            )
+            return copy.deepcopy(new_step)
+
+    def log_event(
+        self,
+        workflow_id: str | None,
+        message: str,
+        level: str = "info",
+        agent_name: str = "",
+    ) -> dict[str, Any]:
+        """Append a custom structured log event to a workflow."""
+        if not message or not message.strip():
+            raise ValueError("message must not be empty.")
+        if level not in VALID_LOG_LEVELS:
+            raise ValueError(f"Invalid level '{level}'. Must be one of {VALID_LOG_LEVELS}.")
+
+        now_str = _now_str()
+        with self._lock:
+            workflow = self._resolve_workflow_unlocked(workflow_id)
+            workflow["updated_at"] = now_str
+            resolved_agent = (agent_name or "").strip() or workflow.get("default_agent", "MainAgent")
+            self._ensure_agent_unlocked(workflow, resolved_agent, ts=now_str)
+            self._append_log(
+                workflow,
+                message.strip(),
+                level=level,
+                agent_name=resolved_agent,
+                ts=now_str,
+            )
+            return copy.deepcopy(workflow["logs"][-1])
+
+    def report_file_activity(
+        self,
+        workflow_id: str | None,
+        agent_name: str,
+        action: str,
+        file_path: str,
+        detail: str = "",
+        parent_agent: str = "",
+    ) -> dict[str, Any]:
+        """Record a granular file read/edit/write/search/delete event for an agent."""
+        normalized_action = (action or "").strip().lower()
+        if normalized_action not in VALID_FILE_ACTIONS:
+            raise ValueError(
+                f"Invalid action '{normalized_action}'. Must be one of {VALID_FILE_ACTIONS}."
+            )
+        if not file_path or not file_path.strip():
+            raise ValueError("file_path must not be empty.")
+
+        now_str = _now_str()
+        with self._lock:
+            workflow = self._resolve_workflow_unlocked(workflow_id)
+            entry = self._append_file_activity_unlocked(
+                workflow,
+                agent_name,
+                normalized_action,
+                file_path,
+                detail=detail,
+                parent_agent=parent_agent,
+                ts=now_str,
+            )
+            workflow["updated_at"] = now_str
+            msg = f"[{normalized_action.upper()}] {entry['file_path']}"
+            if entry["detail"]:
+                msg = f"{msg} — {entry['detail']}"
+            self._append_log(
+                workflow,
+                msg,
+                level="info",
+                agent_name=entry["agent"],
+                ts=now_str,
+            )
+            return copy.deepcopy(entry)
+
+    def finish_workflow(
+        self,
+        workflow_id: str | None,
+        status: str = "done",
+        summary: str = "",
+    ) -> dict[str, Any]:
+        """Finalize a workflow with 'done' or 'error' status and record total duration."""
+        if status not in ("done", "error"):
+            raise ValueError("Workflow finish status must be 'done' or 'error'.")
+
+        now_str = _now_str()
+        now_ts = time.time()
+
+        with self._lock:
+            workflow = self._resolve_workflow_unlocked(workflow_id)
+            workflow["status"] = status
+            workflow["summary"] = summary.strip() if summary else ""
+            workflow["updated_at"] = now_str
+            workflow["finished_ts"] = now_ts
+            workflow["duration_sec"] = _compute_duration(workflow.get("started_ts"), now_ts)
+
+            # Close any dangling running steps so timers stop accurately.
+            for step in workflow["steps"]:
+                if step["status"] == "running":
+                    step["status"] = status
+                    step["updated_at"] = now_str
+                    if step["started_ts"] is None:
+                        step["started_ts"] = now_ts
+                    step["finished_ts"] = now_ts
+                    step["duration_sec"] = _compute_duration(step["started_ts"], now_ts)
+
+            for agent_rec in workflow.get("agents", {}).values():
+                if agent_rec.get("status") == "running":
+                    agent_rec["status"] = status
+                    agent_rec["updated_at"] = now_str
+
+            msg = f"Workflow finished with status {status.upper()}"
+            if workflow["summary"]:
+                msg = f"{msg}: {workflow['summary']}"
+            self._append_log(
+                workflow,
+                msg,
+                level=_status_to_log_level(status),
+                agent_name=workflow.get("default_agent", "MainAgent"),
+                ts=now_str,
+            )
+            return self._summarize_workflow(workflow)
+
+    def get_workflow_state(self, workflow_id: str | None = None) -> dict[str, Any] | None:
+        """Return a deep copy of the requested or active workflow, or None if empty."""
+        with self._lock:
+            target_id = workflow_id or self._active_workflow_id
+            if not target_id or target_id not in self._workflows:
+                return None
+            return self._summarize_workflow(self._workflows[target_id])
+
+    def get_snapshot(self) -> dict[str, Any]:
+        """Return the full multi-workflow snapshot for SSE broadcasts and /api/state."""
+        with self._lock:
+            return {
+                "active_workflow_id": self._active_workflow_id,
+                "workflows": [self._summarize_workflow(wf) for wf in self._workflows.values()],
+            }

@@ -1,0 +1,1385 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Antigravity Agent Tracker — Node Graph</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-base: #0b0c10;
+    --bg-elevated: #15171e;
+    --bg-cell: #1c1f29;
+    --bg-cell-hover: #242836;
+    --bg-glass: rgba(21, 23, 30, 0.78);
+    --separator: rgba(255, 255, 255, 0.08);
+    --separator-strong: rgba(255, 255, 255, 0.14);
+
+    --label: #f5f5f7;
+    --label-2: rgba(235, 235, 245, 0.70);
+    --label-3: rgba(235, 235, 245, 0.52);
+
+    --accent: #0a84ff;
+    --accent-text: #409cff;
+    --accent-tint: rgba(10, 132, 255, 0.16);
+    --green: #32d74b;
+    --green-tint: rgba(50, 215, 75, 0.14);
+    --amber: #ffd60a;
+    --amber-tint: rgba(255, 214, 10, 0.14);
+    --orange: #ff9f0a;
+    --orange-tint: rgba(255, 159, 10, 0.15);
+    --purple: #bf5af2;
+    --purple-tint: rgba(191, 90, 242, 0.15);
+    --red: #ff453a;
+    --red-tint: rgba(255, 69, 58, 0.15);
+
+    --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+    --r-card: 18px;
+    --r-inner: 10px;
+    --r-pill: 999px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background: var(--bg-base);
+    color: var(--label);
+    height: 100vh;
+    overflow: hidden;
+    font-size: 14px;
+    line-height: 1.48;
+  }
+
+  .mono {
+    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .app {
+    display: grid;
+    grid-template-columns: 256px 1fr 348px;
+    height: 100vh;
+    transition: grid-template-columns 0.28s var(--ease-apple);
+  }
+  .app.insp-closed {
+    grid-template-columns: 256px 1fr 0px;
+  }
+
+  @media (max-width: 1120px) {
+    .app { grid-template-columns: 220px 1fr 310px; }
+    .app.insp-closed { grid-template-columns: 220px 1fr 0px; }
+  }
+
+  /* Left Sidebar */
+  .sidebar {
+    background: var(--bg-elevated);
+    border-right: 1px solid var(--separator);
+    padding: 16px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    min-width: 0;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    gap: 8px;
+  }
+  .brand-name {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--label);
+  }
+
+  .pill-live {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: var(--r-pill);
+    background: var(--green-tint);
+    color: var(--green);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .pill-live::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    animation: pulseDot 1.8s var(--ease-apple) infinite;
+  }
+  .pill-live.offline {
+    background: var(--red-tint);
+    color: var(--red);
+  }
+  .pill-live.offline::before {
+    background: var(--red);
+    animation: none;
+  }
+
+  .section-lbl {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--label-3);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 4px 8px 0;
+  }
+
+  .wf-list { display: flex; flex-direction: column; gap: 6px; }
+  .wf-empty {
+    padding: 12px 8px;
+    font-size: 13px;
+    color: var(--label-3);
+  }
+
+  .wf-card {
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    padding: 10px 12px;
+    min-height: 44px;
+    cursor: pointer;
+    transition: background 0.2s var(--ease-apple), border-color 0.2s var(--ease-apple);
+  }
+  .wf-card:hover { background: var(--bg-cell); }
+  .wf-card.active {
+    background: var(--accent-tint);
+    border-color: rgba(10, 132, 255, 0.35);
+  }
+
+  .wf-card:focus-visible,
+  .node-card:focus-visible,
+  .tool-btn:focus-visible,
+  .icon-btn:focus-visible,
+  .seg-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .wf-row-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .wf-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .wf-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wf-meta {
+    display: flex;
+    justify-content: space-between;
+    padding-left: 15px;
+    font-size: 12px;
+    color: var(--label-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Center Canvas */
+  .main {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: radial-gradient(ellipse 80% 50% at 50% 15%, rgba(10, 132, 255, 0.05), transparent 70%), var(--bg-base);
+    overflow: hidden;
+  }
+
+  .topbar {
+    position: relative;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 20px;
+    background: var(--bg-glass);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-bottom: 1px solid var(--separator);
+  }
+  .topbar-left { min-width: 0; }
+  .topbar-left h1 {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-sub {
+    font-size: 12.5px;
+    color: var(--label-2);
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  .topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  .tag-pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: var(--r-pill);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--separator);
+    color: var(--label-2);
+  }
+  .tag-pill.running { background: var(--orange-tint); border-color: rgba(255, 159, 10, 0.35); color: var(--orange); }
+  .tag-pill.done { background: var(--green-tint); border-color: rgba(50, 215, 75, 0.35); color: var(--green); }
+  .tag-pill.error { background: var(--red-tint); border-color: rgba(255, 69, 58, 0.35); color: var(--red); }
+
+  .insp-open-btn {
+    display: none;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: var(--r-pill);
+    background: var(--accent-tint);
+    border: 1px solid rgba(10, 132, 255, 0.35);
+    color: var(--accent-text);
+    cursor: pointer;
+  }
+  .app.insp-closed .insp-open-btn { display: inline-flex; align-items: center; gap: 6px; }
+
+  .topbar-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: transparent;
+  }
+  .topbar-progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--accent), var(--orange));
+    transition: width 0.35s var(--ease-apple);
+  }
+
+  /* Floating Glass Canvas Controls */
+  .canvas-controls {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: var(--r-pill);
+    background: var(--bg-glass);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border: 1px solid var(--separator-strong);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+  .tool-btn {
+    background: transparent;
+    border: none;
+    color: var(--label-2);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 11px;
+    border-radius: var(--r-pill);
+    cursor: pointer;
+    transition: background 0.2s var(--ease-apple), color 0.2s var(--ease-apple);
+  }
+  .tool-btn:hover { background: rgba(255, 255, 255, 0.1); color: var(--label); }
+  .tool-sep { width: 1px; height: 14px; background: var(--separator); margin: 0 2px; }
+
+  .canvas-area {
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+    cursor: grab;
+    user-select: none;
+  }
+  .canvas-area.panning { cursor: grabbing; }
+
+  .empty-canvas {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--label-3);
+    font-size: 14px;
+    pointer-events: none;
+  }
+
+  .graph-stage {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 760px;
+    height: 540px;
+    transform-origin: 0 0;
+  }
+
+  svg.edges-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    overflow: visible;
+  }
+
+  .edge-line {
+    fill: none;
+    stroke-linecap: round;
+    transition: stroke 0.25s var(--ease-apple), stroke-opacity 0.25s var(--ease-apple);
+  }
+  .edge-line.running {
+    stroke-dasharray: 6 6;
+    animation: edgeDashFlow 1s linear infinite;
+  }
+  @keyframes edgeDashFlow {
+    from { stroke-dashoffset: 24; }
+    to { stroke-dashoffset: 0; }
+  }
+  .edge-particle {
+    pointer-events: none;
+  }
+  @keyframes pulseDot {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.38); opacity: 0.55; }
+  }
+
+  /* Agent Node Cards */
+  .node-card {
+    position: absolute;
+    width: 256px;
+    min-height: 128px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: var(--bg-elevated);
+    border: 1.5px solid var(--separator-strong);
+    border-radius: var(--r-card);
+    padding: 14px;
+    cursor: pointer;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+    transition: transform 0.28s var(--ease-apple), box-shadow 0.28s var(--ease-apple), border-color 0.28s var(--ease-apple);
+    z-index: 2;
+  }
+  .node-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
+  }
+  .node-card.selected {
+    box-shadow: 0 0 0 2px rgba(245, 245, 247, 0.85), 0 16px 36px rgba(0, 0, 0, 0.52);
+  }
+  .node-card.status-done {
+    border-color: rgba(50, 215, 75, 0.65);
+    background: linear-gradient(180deg, rgba(50, 215, 75, 0.06), var(--bg-elevated) 55%);
+  }
+  .node-card.status-running {
+    border-color: rgba(255, 159, 10, 0.85);
+    background: linear-gradient(180deg, rgba(255, 159, 10, 0.11), var(--bg-elevated) 60%);
+    box-shadow: 0 0 28px rgba(255, 159, 10, 0.16), 0 12px 30px rgba(0, 0, 0, 0.44);
+  }
+  .node-card.status-running.selected {
+    box-shadow: 0 0 0 2px rgba(245, 245, 247, 0.85), 0 0 28px rgba(255, 159, 10, 0.22), 0 14px 34px rgba(0, 0, 0, 0.5);
+  }
+  .node-card.status-error {
+    border-color: rgba(255, 69, 58, 0.85);
+    background: linear-gradient(180deg, rgba(255, 69, 58, 0.10), var(--bg-elevated) 60%);
+  }
+  .node-card.status-pending {
+    border-color: var(--separator);
+    opacity: 0.78;
+  }
+
+  .node-head { display: flex; align-items: center; gap: 10px; }
+  .node-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--r-inner);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    background: var(--bg-cell);
+    color: var(--label-2);
+  }
+  .node-icon svg { width: 15px; height: 15px; stroke-width: 1.8; }
+  .status-running .node-icon { background: var(--orange-tint); color: var(--orange); }
+  .status-done .node-icon { background: var(--green-tint); color: var(--green); }
+  .status-error .node-icon { background: var(--red-tint); color: var(--red); }
+
+  .node-title-wrap {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .node-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .node-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 14.5px;
+    line-height: 1.3;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .node-role { font-size: 12px; line-height: 1.25; color: var(--label-3); }
+
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .status-done .status-dot { background: var(--green); }
+  .status-running .status-dot {
+    background: var(--orange);
+    box-shadow: 0 0 0 4px rgba(255, 159, 10, 0.24);
+    animation: pulseDot 1.4s var(--ease-apple) infinite;
+  }
+  .status-error .status-dot { background: var(--red); }
+  .status-pending .status-dot { background: var(--label-3); }
+
+  .node-step {
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--label-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .node-file {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: var(--r-inner);
+    background: rgba(11, 12, 16, 0.65);
+    border: 1px solid var(--separator);
+    font-size: 12.5px;
+    min-width: 0;
+  }
+
+  .act-badge {
+    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    min-width: 54px;
+    text-align: center;
+    padding: 2px 6px;
+    border-radius: 5px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    flex-shrink: 0;
+  }
+  .act-read { background: var(--accent-tint); color: var(--accent-text); }
+  .act-edit { background: var(--amber-tint); color: var(--amber); }
+  .act-write { background: var(--green-tint); color: var(--green); }
+  .act-search { background: var(--purple-tint); color: var(--purple); }
+  .act-delete { background: var(--red-tint); color: var(--red); }
+  .act-idle { background: rgba(255, 255, 255, 0.07); color: var(--label-3); }
+
+  .file-name {
+    flex: 1;
+    min-width: 0;
+    color: var(--label);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-name.muted { color: var(--label-3); }
+
+  /* Right Inspector Panel */
+  .inspector {
+    background: var(--bg-elevated);
+    border-left: 1px solid var(--separator);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-width: 0;
+  }
+  .app.insp-closed .inspector { border-left: none; }
+
+  .insp-head {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--separator);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .insp-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .insp-head h2 {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .insp-badge {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: var(--r-pill);
+    text-transform: uppercase;
+    flex-shrink: 0;
+  }
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid var(--separator);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--label-2);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.2s var(--ease-apple), color 0.2s var(--ease-apple);
+  }
+  .icon-btn:hover { background: rgba(255, 255, 255, 0.12); color: var(--label); }
+
+  .insp-body {
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .insp-block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .insp-block-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--label-3);
+  }
+  .seg-group {
+    display: inline-flex;
+    background: var(--bg-cell);
+    border: 1px solid var(--separator);
+    border-radius: var(--r-pill);
+    padding: 2px;
+  }
+  .seg-btn {
+    background: transparent;
+    border: none;
+    color: var(--label-3);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    cursor: pointer;
+  }
+  .seg-btn.active {
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--label);
+  }
+
+  .grouped-list {
+    background: var(--bg-cell);
+    border-radius: 12px;
+    border: 1px solid var(--separator);
+    overflow: hidden;
+  }
+  .grouped-empty {
+    padding: 12px;
+    font-size: 12.5px;
+    color: var(--label-3);
+  }
+  .step-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    font-size: 13.5px;
+    border-bottom: 1px solid var(--separator);
+  }
+  .step-row:last-child { border-bottom: none; }
+  .step-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .step-title { flex: 1; min-width: 0; }
+  .step-detail-sub { font-size: 12px; color: var(--label-3); margin-top: 2px; }
+
+  .file-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--separator);
+  }
+  .file-item:last-child { border-bottom: none; }
+  .file-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .file-path { color: var(--label); font-size: 13px; word-break: break-all; }
+  .file-detail { color: var(--label-2); font-size: 12.5px; }
+  .log-line {
+    font-size: 12.5px;
+    color: var(--label-2);
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--separator);
+    word-break: break-word;
+  }
+  .log-line:last-child { border-bottom: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .edge-particle { display: none; }
+    .edge-line.running, .pill-live::before, .status-running .status-dot { animation: none !important; }
+    .node-card, .wf-card, .app { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar" aria-label="Workflow list">
+    <div class="brand">
+      <span class="brand-name">Agent Tracker</span>
+      <span class="pill-live" id="conn-pill">Live</span>
+    </div>
+    <div class="section-lbl">Workflows</div>
+    <div class="wf-list" id="wf-list">
+      <div class="wf-empty">Đang kết nối...</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 id="wf-title">Chưa có workflow nào</h1>
+        <div class="topbar-sub" id="wf-sub">Chờ agent khởi tạo workflow qua MCP...</div>
+      </div>
+      <div class="topbar-right">
+        <span class="tag-pill" id="wf-status-pill">Idle</span>
+        <button type="button" class="insp-open-btn" id="insp-open-btn" onclick="toggleInspector(true)">Inspector</button>
+      </div>
+      <div class="topbar-progress" aria-hidden="true">
+        <div class="topbar-progress-fill" id="wf-progress-fill"></div>
+      </div>
+    </header>
+
+    <div class="canvas-area" id="canvas-area">
+      <div class="empty-canvas" id="empty-canvas">Chưa có agent node nào để hiển thị.</div>
+      <div class="graph-stage" id="stage">
+        <svg class="edges-layer" id="edges"></svg>
+      </div>
+
+      <div class="canvas-controls" role="toolbar" aria-label="Canvas controls">
+        <button type="button" class="tool-btn" onclick="setZoom(-0.15)" aria-label="Zoom out">&minus;</button>
+        <button type="button" class="tool-btn mono" id="zoom-lbl" onclick="fitView()">100%</button>
+        <button type="button" class="tool-btn" onclick="setZoom(0.15)" aria-label="Zoom in">+</button>
+        <span class="tool-sep" aria-hidden="true"></span>
+        <button type="button" class="tool-btn" onclick="fitView()">Fit</button>
+      </div>
+    </div>
+  </main>
+
+  <aside class="inspector" aria-label="Agent inspector">
+    <div class="insp-head">
+      <div class="insp-head-left">
+        <h2 id="insp-name">—</h2>
+        <span class="insp-badge" id="insp-status">—</span>
+      </div>
+      <button type="button" class="icon-btn" onclick="toggleInspector(false)" aria-label="Đóng inspector">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="insp-body" id="insp-body">
+      <div class="grouped-empty">Chọn một Agent Node trên đồ thị để xem chi tiết bước thực hiện, file đang đọc/sửa và logs.</div>
+    </div>
+  </aside>
+</div>
+
+<script>
+const ICONS = {
+  cpu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>',
+  alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg>'
+};
+
+const NODE_W = 256;
+const NODE_H_EST = 132;
+const H_GAP = 48;
+const V_GAP = 72;
+const PAD_X = 64;
+const PAD_Y = 48;
+
+let currentSnapshot = { active_workflow_id: null, workflows: [] };
+let selectedWorkflowId = null;
+let userPinnedWorkflow = false;
+let selectedAgentId = null;
+let logScope = 'agent';
+let hasFittedWorkflowId = null;
+
+let zoom = 1;
+let panX = 0;
+let panY = 0;
+
+const appEl = document.getElementById('app');
+const connPillEl = document.getElementById('conn-pill');
+const wfListEl = document.getElementById('wf-list');
+const wfTitleEl = document.getElementById('wf-title');
+const wfSubEl = document.getElementById('wf-sub');
+const wfStatusPillEl = document.getElementById('wf-status-pill');
+const wfProgressFillEl = document.getElementById('wf-progress-fill');
+const canvasArea = document.getElementById('canvas-area');
+const emptyCanvasEl = document.getElementById('empty-canvas');
+const stage = document.getElementById('stage');
+const edgesSvg = document.getElementById('edges');
+const nodeEls = new Map();
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function basename(path) {
+  const clean = String(path || '').trim();
+  if (!clean) return '';
+  const parts = clean.split(/[\\/]/);
+  return parts[parts.length - 1] || clean;
+}
+
+function statusColor(status) {
+  if (status === 'done') return 'var(--green)';
+  if (status === 'running') return 'var(--orange)';
+  if (status === 'error') return 'var(--red)';
+  return 'var(--label-3)';
+}
+
+function statusLabel(status) {
+  if (status === 'done') return 'Done';
+  if (status === 'running') return 'Running';
+  if (status === 'error') return 'Error';
+  if (status === 'skipped') return 'Skipped';
+  return 'Pending';
+}
+
+function formatDuration(sec) {
+  if (sec === null || sec === undefined || Number.isNaN(sec)) return '—';
+  if (sec < 60) return `${sec.toFixed(1)}s`;
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}m ${String(s).padStart(2, '0')}s`;
+}
+
+function computeLiveDuration(item) {
+  if (!item) return null;
+  if (item.duration_sec !== null && item.duration_sec !== undefined) return item.duration_sec;
+  if (item.started_ts) return Math.max(0, Date.now() / 1000 - item.started_ts);
+  return null;
+}
+
+function pickIcon(agentName, isRoot, status) {
+  if (status === 'error') return 'alert';
+  if (isRoot) return 'cpu';
+  const lower = String(agentName || '').toLowerCase();
+  if (lower.includes('research') || lower.includes('search') || lower.includes('explore')) return 'search';
+  if (lower.includes('test') || lower.includes('verif') || lower.includes('check')) return 'check';
+  return 'layers';
+}
+
+function getSelectedWorkflow() {
+  const workflows = currentSnapshot.workflows || [];
+  if (!workflows.length) return null;
+  if (selectedWorkflowId) {
+    const found = workflows.find(w => w.id === selectedWorkflowId);
+    if (found) return found;
+  }
+  return workflows.find(w => w.id === currentSnapshot.active_workflow_id) || workflows[0];
+}
+
+function buildAgentGraph(wf) {
+  if (!wf) return [];
+  const defaultAgent = wf.default_agent || 'MainAgent';
+  const rawAgents = wf.agents || {};
+  const map = new Map();
+
+  Object.values(rawAgents).forEach((rec) => {
+    map.set(rec.name, {
+      id: rec.name,
+      name: rec.name,
+      parent: rec.parent || null,
+      status: rec.status || 'pending',
+      stepTitle: rec.current_step_title || '',
+      detail: rec.current_detail || '',
+      activeFile: rec.active_file || '',
+      activeAction: rec.active_action || '',
+      steps: [],
+      files: [],
+      logs: []
+    });
+  });
+
+  if (!map.has(defaultAgent)) {
+    map.set(defaultAgent, {
+      id: defaultAgent,
+      name: defaultAgent,
+      parent: null,
+      status: wf.status === 'running' ? 'running' : wf.status || 'pending',
+      stepTitle: '',
+      detail: '',
+      activeFile: '',
+      activeAction: '',
+      steps: [],
+      files: [],
+      logs: []
+    });
+  }
+
+  (wf.steps || []).forEach((s) => {
+    const owner = s.agent || defaultAgent;
+    if (!map.has(owner)) {
+      map.set(owner, {
+        id: owner,
+        name: owner,
+        parent: owner === defaultAgent ? null : defaultAgent,
+        status: 'pending',
+        stepTitle: '',
+        detail: '',
+        activeFile: '',
+        activeAction: '',
+        steps: [],
+        files: [],
+        logs: []
+      });
+    }
+    map.get(owner).steps.push(s);
+  });
+
+  (wf.file_activities || []).forEach((act) => {
+    const owner = act.agent || defaultAgent;
+    if (!map.has(owner)) {
+      map.set(owner, {
+        id: owner,
+        name: owner,
+        parent: act.parent_agent || (owner === defaultAgent ? null : defaultAgent),
+        status: 'running',
+        stepTitle: '',
+        detail: '',
+        activeFile: act.file_path || '',
+        activeAction: act.action || 'read',
+        steps: [],
+        files: [],
+        logs: []
+      });
+    }
+    const node = map.get(owner);
+    node.files.push(act);
+    if (!node.activeFile && act.file_path) {
+      node.activeFile = act.file_path;
+      node.activeAction = act.action || 'read';
+    }
+  });
+
+  (wf.logs || []).forEach((l) => {
+    const owner = l.agent || defaultAgent;
+    if (map.has(owner)) {
+      map.get(owner).logs.push(l);
+    }
+  });
+
+  // Derive fallback step/status for nodes created solely from steps/logs
+  map.forEach((node) => {
+    if (!node.parent && node.id !== defaultAgent && map.has(defaultAgent)) {
+      node.parent = defaultAgent;
+    }
+    if (node.steps.length) {
+      const running = node.steps.find(s => s.status === 'running');
+      const errored = node.steps.find(s => s.status === 'error');
+      const lastDone = [...node.steps].reverse().find(s => s.status === 'done' || s.status === 'skipped');
+      const chosen = running || errored || lastDone || node.steps[0];
+      if (!node.stepTitle) {
+        node.stepTitle = chosen ? `Step ${chosen.id}: ${chosen.title}` : '';
+      }
+      if (!rawAgents[node.id]) {
+        if (running) node.status = 'running';
+        else if (errored) node.status = 'error';
+        else if (node.steps.every(s => s.status === 'done' || s.status === 'skipped')) node.status = 'done';
+        else if (lastDone) node.status = 'done';
+      }
+    }
+    if (!node.stepTitle) {
+      node.stepTitle = node.detail || (node.status === 'done' ? 'Hoàn thành tác vụ' : 'Đang chờ...');
+    }
+    node.role = node.id === defaultAgent ? 'Root Agent' : 'Subagent';
+    node.icon = pickIcon(node.name, node.id === defaultAgent, node.status);
+    node.files.reverse();
+  });
+
+  // Hierarchical tree auto-layout
+  const nodes = Array.from(map.values());
+  const childrenMap = new Map();
+  nodes.forEach(n => childrenMap.set(n.id, []));
+  const roots = [];
+  nodes.forEach((n) => {
+    if (n.parent && map.has(n.parent) && n.parent !== n.id) {
+      childrenMap.get(n.parent).push(n);
+    } else {
+      roots.push(n);
+    }
+  });
+
+  const widthCache = new Map();
+  const visitedWidth = new Set();
+  function calcSubtreeWidth(id) {
+    if (widthCache.has(id)) return widthCache.get(id);
+    if (visitedWidth.has(id)) return NODE_W;
+    visitedWidth.add(id);
+    const kids = childrenMap.get(id) || [];
+    if (!kids.length) {
+      widthCache.set(id, NODE_W);
+      return NODE_W;
+    }
+    const kidsTotal = kids.reduce((acc, k) => acc + calcSubtreeWidth(k.id), 0) + H_GAP * (kids.length - 1);
+    const w = Math.max(NODE_W, kidsTotal);
+    widthCache.set(id, w);
+    return w;
+  }
+
+  let maxX = 0;
+  let maxY = 0;
+  const visitedPos = new Set();
+  function assignPos(node, leftX, depth) {
+    if (visitedPos.has(node.id)) return;
+    visitedPos.add(node.id);
+    const subW = calcSubtreeWidth(node.id);
+    node.x = Math.round(leftX + (subW - NODE_W) / 2);
+    node.y = Math.round(PAD_Y + depth * (NODE_H_EST + V_GAP));
+    maxX = Math.max(maxX, node.x + NODE_W);
+    maxY = Math.max(maxY, node.y + NODE_H_EST);
+
+    const kids = childrenMap.get(node.id) || [];
+    let cursorX = leftX;
+    const kidsTotal = kids.reduce((acc, k) => acc + calcSubtreeWidth(k.id), 0) + Math.max(0, kids.length - 1) * H_GAP;
+    if (kidsTotal < subW) {
+      cursorX += (subW - kidsTotal) / 2;
+    }
+    kids.forEach((k) => {
+      const kw = calcSubtreeWidth(k.id);
+      assignPos(k, cursorX, depth + 1);
+      cursorX += kw + H_GAP;
+    });
+  }
+
+  let rootCursor = PAD_X;
+  roots.forEach((r) => {
+    const rw = calcSubtreeWidth(r.id);
+    assignPos(r, rootCursor, 0);
+    rootCursor += rw + H_GAP;
+  });
+
+  stage.style.width = Math.max(760, maxX + PAD_X) + 'px';
+  stage.style.height = Math.max(520, maxY + PAD_Y + 24) + 'px';
+  return nodes;
+}
+
+function applyTransform() {
+  stage.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+  document.getElementById('zoom-lbl').textContent = `${Math.round(zoom * 100)}%`;
+}
+
+function setZoom(delta) {
+  const prev = zoom;
+  zoom = Math.min(1.65, Math.max(0.55, +(zoom + delta).toFixed(2)));
+  const cw = canvasArea.clientWidth;
+  panX = cw / 2 - ((cw / 2 - panX) / prev) * zoom;
+  applyTransform();
+}
+
+function fitView() {
+  const cw = canvasArea.clientWidth;
+  const ch = canvasArea.clientHeight;
+  const stageW = parseFloat(stage.style.width) || 760;
+  const stageH = parseFloat(stage.style.height) || 520;
+  const scale = Math.min(1, (cw - 48) / stageW, (ch - 88) / stageH);
+  zoom = Math.max(0.55, +scale.toFixed(2));
+  panX = Math.max(16, (cw - stageW * zoom) / 2);
+  panY = Math.max(20, (ch - stageH * zoom - 32) / 2);
+  applyTransform();
+}
+
+function toggleInspector(open) {
+  appEl.classList.toggle('insp-closed', !open);
+  setTimeout(fitView, 300);
+}
+
+// Drag-to-pan on empty canvas
+let dragging = false, startX = 0, startY = 0, origX = 0, origY = 0;
+canvasArea.addEventListener('mousedown', (e) => {
+  if (e.target.closest('.node-card')) return;
+  dragging = true;
+  canvasArea.classList.add('panning');
+  startX = e.clientX;
+  startY = e.clientY;
+  origX = panX;
+  origY = panY;
+});
+window.addEventListener('mousemove', (e) => {
+  if (!dragging) return;
+  panX = origX + (e.clientX - startX);
+  panY = origY + (e.clientY - startY);
+  applyTransform();
+});
+window.addEventListener('mouseup', () => {
+  if (!dragging) return;
+  dragging = false;
+  canvasArea.classList.remove('panning');
+});
+
+function renderSidebar(workflows, activeId) {
+  wfListEl.textContent = '';
+  if (!workflows || !workflows.length) {
+    const empty = document.createElement('div');
+    empty.className = 'wf-empty';
+    empty.textContent = 'Chưa có workflow nào.';
+    wfListEl.appendChild(empty);
+    return;
+  }
+  workflows.forEach((wf) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `wf-card${wf.id === activeId ? ' active' : ''}`;
+    btn.onclick = () => {
+      selectedWorkflowId = wf.id;
+      userPinnedWorkflow = wf.id !== currentSnapshot.active_workflow_id;
+      selectedAgentId = null;
+      hasFittedWorkflowId = null;
+      renderAll();
+    };
+    btn.innerHTML = `
+      <div class="wf-row-top">
+        <span class="wf-dot" style="background: ${statusColor(wf.status)}"></span>
+        <span class="wf-title">${escapeHtml(wf.task_title)}</span>
+      </div>
+      <div class="wf-meta">
+        <span>${wf.completed_steps}/${wf.total_steps} bước</span>
+        <span>${statusLabel(wf.status)}</span>
+      </div>
+    `;
+    wfListEl.appendChild(btn);
+  });
+}
+
+function updateTopbarMeta(wf, agentCount) {
+  if (!wf) {
+    wfTitleEl.textContent = 'Chưa có workflow nào';
+    wfSubEl.textContent = 'Chờ agent khởi tạo workflow qua MCP...';
+    wfStatusPillEl.textContent = 'Idle';
+    wfStatusPillEl.className = 'tag-pill';
+    wfProgressFillEl.style.width = '0%';
+    return;
+  }
+  const dur = formatDuration(computeLiveDuration(wf));
+  wfTitleEl.textContent = wf.task_title;
+  wfSubEl.textContent = `${agentCount} agents · ${wf.completed_steps}/${wf.total_steps} bước · ${dur}`;
+  wfStatusPillEl.textContent = statusLabel(wf.status);
+  wfStatusPillEl.className = `tag-pill ${wf.status}`;
+  const pct = wf.total_steps > 0 ? Math.round((wf.completed_steps / wf.total_steps) * 100) : 0;
+  wfProgressFillEl.style.width = `${pct}%`;
+}
+
+function mountGraph(nodes) {
+  nodeEls.clear();
+  stage.querySelectorAll('.node-card').forEach(el => el.remove());
+  edgesSvg.innerHTML = '';
+
+  if (!nodes.length) {
+    emptyCanvasEl.style.display = 'grid';
+    return;
+  }
+  emptyCanvasEl.style.display = 'none';
+
+  // Ensure a valid selectedAgentId
+  if (!selectedAgentId || !nodes.some(n => n.id === selectedAgentId)) {
+    const runningNode = nodes.find(n => n.status === 'running');
+    selectedAgentId = (runningNode || nodes[0]).id;
+  }
+
+  // 1. Mount HTML node cards first so DOM measurements are exact
+  nodes.forEach((a) => {
+    const card = document.createElement('div');
+    card.className = `node-card status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}`;
+    card.style.left = a.x + 'px';
+    card.style.top = a.y + 'px';
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
+    card.setAttribute('aria-selected', a.id === selectedAgentId ? 'true' : 'false');
+
+    const select = () => {
+      selectedAgentId = a.id;
+      updateSelection();
+      renderInspector(nodes, getSelectedWorkflow());
+      if (appEl.classList.contains('insp-closed')) toggleInspector(true);
+    };
+    card.onclick = select;
+    card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } };
+
+    const actionClass = a.activeAction ? `act-${a.activeAction}` : 'act-idle';
+    const actionText = a.activeAction ? a.activeAction : 'IDLE';
+    const fileText = a.activeFile ? basename(a.activeFile) : 'Chưa truy cập file';
+    const fileClass = a.activeFile ? 'file-name mono' : 'file-name muted';
+
+    card.innerHTML = `
+      <div class="node-head">
+        <div class="node-icon">${ICONS[a.icon] || ICONS.layers}</div>
+        <div class="node-title-wrap">
+          <div class="node-title-row">
+            <div class="node-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
+            <div class="status-dot"></div>
+          </div>
+          <div class="node-role">${escapeHtml(a.role)}</div>
+        </div>
+      </div>
+      <div class="node-step" title="${escapeHtml(a.stepTitle)}">${escapeHtml(a.stepTitle)}</div>
+      <div class="node-file" title="${escapeHtml(a.activeFile || '')}">
+        <span class="act-badge ${actionClass}">${escapeHtml(actionText)}</span>
+        <span class="${fileClass}">${escapeHtml(fileText)}</span>
+      </div>
+    `;
+    stage.appendChild(card);
+    nodeEls.set(a.id, card);
+  });
+
+  // 2. Measure actual node boxes and draw exact Bezier curves
+  const map = Object.fromEntries(nodes.map(n => [n.id, n]));
+  nodes.forEach((a) => {
+    if (!a.parent || !map[a.parent]) return;
+    const p = map[a.parent];
+    const pEl = nodeEls.get(p.id);
+    const aEl = nodeEls.get(a.id);
+
+    const x1 = p.x + pEl.offsetWidth / 2;
+    const y1 = p.y + pEl.offsetHeight;
+    const x2 = a.x + aEl.offsetWidth / 2;
+    const y2 = a.y;
+    const midY = (y1 + y2) / 2;
+    const d = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
+
+    const color = a.status === 'done'
+      ? '#32d74b'
+      : a.status === 'running'
+        ? '#ff9f0a'
+        : a.status === 'error'
+          ? '#ff453a'
+          : '#52586b';
+
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    line.setAttribute('d', d);
+    line.setAttribute('class', a.status === 'running' ? 'edge-line running' : 'edge-line');
+    line.setAttribute('stroke', color);
+    line.setAttribute('stroke-width', a.status === 'running' ? '2.2' : '1.6');
+    line.setAttribute('stroke-opacity', a.status === 'pending' ? '0.4' : '0.75');
+    edgesSvg.appendChild(line);
+
+    if (a.status === 'running') {
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('r', '4');
+      dot.setAttribute('fill', color);
+      dot.setAttribute('class', 'edge-particle');
+      const anim = document.createElementNS('http://www.w3.org/2000/svg', 'animateMotion');
+      anim.setAttribute('dur', '1.6s');
+      anim.setAttribute('repeatCount', 'indefinite');
+      anim.setAttribute('path', d);
+      dot.appendChild(anim);
+      edgesSvg.appendChild(dot);
+    }
+  });
+}
+
+function updateSelection() {
+  nodeEls.forEach((el, id) => {
+    const isSel = id === selectedAgentId;
+    el.classList.toggle('selected', isSel);
+    el.setAttribute('aria-selected', isSel ? 'true' : 'false');
+  });
+}
+
+function setLogScope(scope) {
+  logScope = scope;
+  const wf = getSelectedWorkflow();
+  renderInspector(buildAgentGraph(wf), wf);
+}
+
+function renderInspector(nodes, wf) {
+  const inspNameEl = document.getElementById('insp-name');
+  const inspStatusEl = document.getElementById('insp-status');
+  const bodyEl = document.getElementById('insp-body');
+
+  if (!wf || !nodes.length) {
+    inspNameEl.textContent = '—';
+    inspStatusEl.textContent = 'Idle';
+    inspStatusEl.style.background = 'var(--bg-cell)';
+    inspStatusEl.style.color = 'var(--label-3)';
+    bodyEl.innerHTML = '<div class="grouped-empty">Chưa có dữ liệu agent.</div>';
+    return;
+  }
+
+  const a = nodes.find(x => x.id === selectedAgentId) || nodes[0];
+  inspNameEl.textContent = a.name;
+  inspStatusEl.textContent = statusLabel(a.status);
+  inspStatusEl.style.background = a.status === 'done'
+    ? 'var(--green-tint)'
+    : a.status === 'running'
+      ? 'var(--orange-tint)'
+      : a.status === 'error'
+        ? 'var(--red-tint)'
+        : 'var(--bg-cell)';
+  inspStatusEl.style.color = a.status === 'done'
+    ? 'var(--green)'
+    : a.status === 'running'
+      ? 'var(--orange)'
+      : a.status === 'error'
+        ? 'var(--red)'
+        : 'var(--label-2)';
+
+  const visibleLogs = logScope === 'all' ? (wf.logs || []) : a.logs;
+
+  const stepsHtml = a.steps.length
+    ? a.steps.map(s => `
+        <div class="step-row">
+          <div class="step-dot" style="background:${statusColor(s.status)}"></div>
+          <div class="step-title">
+            <div>${escapeHtml(s.id)}. ${escapeHtml(s.title)}</div>
+            ${s.detail && s.detail !== 'Waiting...' ? `<div class="step-detail-sub">${escapeHtml(s.detail)}</div>` : ''}
+          </div>
+          <span class="mono" style="color:var(--label-3);font-size:11px">${formatDuration(computeLiveDuration(s))}</span>
+        </div>
+      `).join('')
+    : '<div class="grouped-empty">Agent này chưa được gán bước riêng.</div>';
+
+  const filesHtml = a.files.length
+    ? a.files.map(f => `
+        <div class="file-item">
+          <div class="file-item-top">
+            <span class="act-badge act-${escapeHtml(f.action)}">${escapeHtml(f.action)}</span>
+            <span class="mono" style="color:var(--label-3);font-size:11px">${escapeHtml(f.ts || '')}</span>
+          </div>
+          <div class="file-path mono">${escapeHtml(f.file_path)}</div>
+          ${f.detail ? `<div class="file-detail">${escapeHtml(f.detail)}</div>` : ''}
+        </div>
+      `).join('')
+    : '<div class="grouped-empty">Chưa có hoạt động đọc/sửa file nào.</div>';
+
+  const logsHtml = visibleLogs.length
+    ? [...visibleLogs].reverse().map(l => `
+        <div class="log-line mono">[${escapeHtml(l.ts)}] ${escapeHtml(l.agent ? l.agent + ': ' : '')}${escapeHtml(l.message)}</div>
+      `).join('')
+    : '<div class="grouped-empty">Chưa có log nào.</div>';
+
+  bodyEl.innerHTML = `
+    <div>
+      <div class="insp-block-head">
+        <div class="insp-block-title">Bước thực hiện (${a.steps.length})</div>
+      </div>
+      <div class="grouped-list">${stepsHtml}</div>
+    </div>
+    <div>
+      <div class="insp-block-head">
+        <div class="insp-block-title">File đang đọc / sửa (${a.files.length})</div>
+      </div>
+      <div class="grouped-list">${filesHtml}</div>
+    </div>
+    <div>
+      <div class="insp-block-head">
+        <div class="insp-block-title">Logs (${visibleLogs.length})</div>
+        <div class="seg-group">
+          <button type="button" class="seg-btn${logScope === 'agent' ? ' active' : ''}" onclick="setLogScope('agent')">Agent</button>
+          <button type="button" class="seg-btn${logScope === 'all' ? ' active' : ''}" onclick="setLogScope('all')">Tất cả</button>
+        </div>
+      </div>
+      <div class="grouped-list">${logsHtml}</div>
+    </div>
+  `;
+}
+
+function renderAll() {
+  if (!userPinnedWorkflow && currentSnapshot.active_workflow_id) {
+    selectedWorkflowId = currentSnapshot.active_workflow_id;
+  }
+  const wf = getSelectedWorkflow();
+  renderSidebar(currentSnapshot.workflows, wf ? wf.id : null);
+
+  const nodes = buildAgentGraph(wf);
+  updateTopbarMeta(wf, nodes.length);
+  mountGraph(nodes);
+  renderInspector(nodes, wf);
+
+  if (wf && hasFittedWorkflowId !== wf.id) {
+    hasFittedWorkflowId = wf.id;
+    fitView();
+  }
+}
+
+// Update only live duration text every second without tearing down running SVG animations
+setInterval(() => {
+  const wf = getSelectedWorkflow();
+  if (!wf) return;
+  const hasRunning = wf.status === 'running' || (wf.steps || []).some(s => s.status === 'running');
+  if (hasRunning) {
+    const nodes = Object.keys(wf.agents || {}).length || 1;
+    updateTopbarMeta(wf, nodes);
+  }
+}, 1000);
+
+window.addEventListener('resize', fitView);
+
+// Initial fetch + SSE live stream
+fetch('/api/state')
+  .then(r => r.json())
+  .then(data => {
+    currentSnapshot = data;
+    renderAll();
+  })
+  .catch(() => {});
+
+const evtSource = new EventSource('/events');
+evtSource.onmessage = (event) => {
+  connPillEl.textContent = 'Live';
+  connPillEl.classList.remove('offline');
+  currentSnapshot = JSON.parse(event.data);
+  renderAll();
+};
+evtSource.onerror = () => {
+  connPillEl.textContent = 'Offline';
+  connPillEl.classList.add('offline');
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,335 @@
+"""Unit and integration tests for WorkflowStore and TrackerRuntime."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+from agent_tracker_mcp.installer import build_server_entry, install_to_config, install_ui_launcher
+from agent_tracker_mcp.server import TrackerRuntime
+from agent_tracker_mcp.state import WorkflowStore
+
+
+class WorkflowStoreTests(unittest.TestCase):
+    """Tests for in-memory WorkflowStore behavior."""
+
+    def test_init_update_timer_and_skipped(self) -> None:
+        store = WorkflowStore()
+        wf_id, wf = store.init_workflow("Build feature", ["Design", "Code", "Test"], "Architect")
+        self.assertEqual(wf["status"], "running")
+        self.assertEqual(wf["total_steps"], 3)
+        self.assertEqual(wf["completed_steps"], 0)
+
+        step1_running = store.update_step(wf_id, 1, "running", "Drafting spec")
+        self.assertEqual(step1_running["status"], "running")
+        self.assertIsNotNone(step1_running["started_ts"])
+        self.assertIsNone(step1_running["duration_sec"])
+
+        time.sleep(0.02)
+        step1_done = store.update_step(wf_id, 1, "done", "Spec ready", agent_name="Designer")
+        self.assertEqual(step1_done["status"], "done")
+        self.assertEqual(step1_done["agent"], "Designer")
+        self.assertIsNotNone(step1_done["finished_ts"])
+        self.assertGreaterEqual(step1_done["duration_sec"], 0.01)
+
+        step2_skip = store.update_step(wf_id, 2, "skipped", "Already implemented")
+        self.assertEqual(step2_skip["status"], "skipped")
+        self.assertIsNotNone(step2_skip["duration_sec"])
+
+        current = store.get_workflow_state(wf_id)
+        self.assertIsNotNone(current)
+        self.assertEqual(current["completed_steps"], 2)
+
+    def test_add_step_and_renumbering(self) -> None:
+        store = WorkflowStore()
+        wf_id, _ = store.init_workflow("Refactor", ["Step A", "Step C"])
+
+        inserted = store.add_step(wf_id, "Step B", agent_name="Coder", after_step=1)
+        self.assertEqual(inserted["id"], 2)
+
+        appended = store.add_step(wf_id, "Step D")
+        self.assertEqual(appended["id"], 4)
+
+        state = store.get_workflow_state(wf_id)
+        self.assertEqual([s["title"] for s in state["steps"]], ["Step A", "Step B", "Step C", "Step D"])
+        self.assertEqual([s["id"] for s in state["steps"]], [1, 2, 3, 4])
+
+    def test_log_event_and_finish_workflow(self) -> None:
+        store = WorkflowStore()
+        wf_id, _ = store.init_workflow("Deploy", ["Build", "Release"])
+        store.update_step(wf_id, 1, "done", "Compiled")
+        store.update_step(wf_id, 2, "running", "Uploading")
+
+        log = store.log_event(wf_id, "Checksum verified", level="success", agent_name="CI")
+        self.assertEqual(log["level"], "success")
+        self.assertEqual(log["agent"], "CI")
+
+        finished = store.finish_workflow(wf_id, status="done", summary="All green")
+        self.assertEqual(finished["status"], "done")
+        self.assertEqual(finished["summary"], "All green")
+        self.assertIsNotNone(finished["duration_sec"])
+        # Dangling running step 2 must be closed automatically.
+        self.assertEqual(finished["steps"][1]["status"], "done")
+        self.assertIsNotNone(finished["steps"][1]["duration_sec"])
+
+    def test_multi_workflow_and_caps(self) -> None:
+        store = WorkflowStore(max_workflows=2, max_logs_per_workflow=3)
+        wf1, _ = store.init_workflow("WF 1", ["A"])
+        wf2, _ = store.init_workflow("WF 2", ["B"])
+        wf3, _ = store.init_workflow("WF 3", ["C"])
+
+        snapshot = store.get_snapshot()
+        ids = [wf["id"] for wf in snapshot["workflows"]]
+        self.assertEqual(ids, [wf3, wf2])
+        self.assertNotIn(wf1, ids)
+
+        for i in range(5):
+            store.log_event(wf3, f"msg {i}")
+        wf3_state = store.get_workflow_state(wf3)
+        self.assertEqual(len(wf3_state["logs"]), 3)
+        self.assertEqual([entry["message"] for entry in wf3_state["logs"]], ["msg 2", "msg 3", "msg 4"])
+
+    def test_agent_hierarchy_and_report_file_activity(self) -> None:
+        store = WorkflowStore(max_file_activities_per_workflow=3)
+        wf_id, _ = store.init_workflow("Refactor UI", ["Scan", "Edit UI"], "MainAgent")
+
+        store.update_step(
+            wf_id,
+            1,
+            "running",
+            "Scanning state",
+            agent_name="Researcher",
+            parent_agent="MainAgent",
+            active_file="tracker/state.py",
+            file_action="read",
+        )
+        store.report_file_activity(
+            wf_id,
+            agent_name="Researcher",
+            action="search",
+            file_path="tracker/server.py",
+            detail="Finding routes",
+            parent_agent="MainAgent",
+        )
+        store.report_file_activity(
+            wf_id,
+            agent_name="UI Refactorer",
+            action="edit",
+            file_path="tracker/static/dashboard.html",
+            detail="Updating Bezier curves",
+            parent_agent="MainAgent",
+        )
+        store.report_file_activity(
+            wf_id,
+            agent_name="UI Refactorer",
+            action="write",
+            file_path="tests/test_tracker.py",
+            detail="Adding tests",
+            parent_agent="MainAgent",
+        )
+
+        with self.assertRaises(ValueError):
+            store.report_file_activity(wf_id, "Researcher", "invalid_action", "a.py")
+        with self.assertRaises(ValueError):
+            store.report_file_activity(wf_id, "Researcher", "read", "   ")
+
+        state = store.get_workflow_state(wf_id)
+        self.assertIsNotNone(state)
+        self.assertIn("Researcher", state["agents"])
+        self.assertEqual(state["agents"]["Researcher"]["parent"], "MainAgent")
+        self.assertEqual(state["agents"]["Researcher"]["active_file"], "tracker/server.py")
+        self.assertEqual(state["agents"]["Researcher"]["active_action"], "search")
+        self.assertEqual(state["agents"]["UI Refactorer"]["active_file"], "tests/test_tracker.py")
+        # Cap of 3 file_activities enforced.
+        self.assertEqual(len(state["file_activities"]), 3)
+        self.assertEqual(state["file_activities"][0]["file_path"], "tracker/server.py")
+
+
+class TrackerRuntimeTests(unittest.TestCase):
+    """Tests for Hub/Client HTTP+SSE runtime and failover."""
+
+    def test_hub_client_http_and_sse(self) -> None:
+        hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        client = None
+        try:
+            self.assertTrue(hub.start())
+            self.assertTrue(hub.is_hub)
+
+            client = TrackerRuntime(host="127.0.0.1", port=hub.port, sse_heartbeat=1.0)
+            self.assertFalse(client.start())
+            self.assertFalse(client.is_hub)
+
+            init_res = client.call(
+                "init_workflow",
+                {"task_title": "Client Task", "step_titles": ["One", "Two"], "default_agent": "Bot"},
+            )
+            wf_id = init_res["workflow_id"]
+            client.call(
+                "update_step",
+                {"workflow_id": wf_id, "step_index": 1, "status": "done", "detail": "Done via RPC"},
+            )
+            client.call(
+                "add_step",
+                {"workflow_id": wf_id, "title": "Three", "agent_name": "QA"},
+            )
+            client.call(
+                "log_event",
+                {"workflow_id": wf_id, "message": "Checkpoint", "level": "info"},
+            )
+
+            # Verify /api/state reflects Client RPC calls on Hub.
+            with urllib.request.urlopen(f"{hub.dashboard_url}/api/state", timeout=3.0) as resp:
+                self.assertEqual(resp.status, 200)
+                snapshot = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(snapshot["active_workflow_id"], wf_id)
+            self.assertEqual(len(snapshot["workflows"][0]["steps"]), 3)
+
+            # Verify / serves HTML dashboard.
+            with urllib.request.urlopen(f"{hub.dashboard_url}/", timeout=3.0) as resp:
+                self.assertEqual(resp.status, 200)
+                html = resp.read().decode("utf-8")
+            self.assertIn("Antigravity Agent Tracker", html)
+
+            # Verify /events streams SSE data frame immediately on connect.
+            with urllib.request.urlopen(f"{hub.dashboard_url}/events", timeout=3.0) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+                first_line = resp.readline().decode("utf-8")
+                self.assertTrue(first_line.startswith("data: "))
+                sse_payload = json.loads(first_line[len("data: ") :])
+                self.assertEqual(sse_payload["active_workflow_id"], wf_id)
+        finally:
+            if client is not None:
+                client.shutdown()
+            hub.shutdown()
+
+    def test_client_failover_promotes_to_hub(self) -> None:
+        hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        client = None
+        try:
+            self.assertTrue(hub.start())
+            port = hub.port
+            client = TrackerRuntime(host="127.0.0.1", port=port, sse_heartbeat=1.0)
+            self.assertFalse(client.start())
+
+            # Stop the initial Hub; next RPC from Client should trigger failover promotion.
+            hub.shutdown()
+
+            res = client.call(
+                "init_workflow",
+                {"task_title": "Failover Task", "step_titles": ["Recover"]},
+            )
+            self.assertTrue(client.is_hub)
+            self.assertEqual(res["workflow"]["task_title"], "Failover Task")
+
+            with urllib.request.urlopen(f"{client.dashboard_url}/api/state", timeout=3.0) as resp:
+                snapshot = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(snapshot["workflows"][0]["task_title"], "Failover Task")
+        finally:
+            if client is not None:
+                client.shutdown()
+            hub.shutdown()
+
+    def test_post_api_activity_endpoint(self) -> None:
+        hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        try:
+            self.assertTrue(hub.start())
+            init_res = hub.call(
+                "init_workflow",
+                {"task_title": "Hook Activity", "step_titles": ["Work"], "default_agent": "MainAgent"},
+            )
+            wf_id = init_res["workflow_id"]
+
+            payload = json.dumps(
+                {
+                    "workflow_id": wf_id,
+                    "agent_name": "Codebase Researcher",
+                    "parent_agent": "MainAgent",
+                    "action": "read",
+                    "file_path": "tracker/state.py",
+                    "detail": "Reading WorkflowStore",
+                }
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                f"{hub.dashboard_url}/api/activity",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                self.assertEqual(resp.status, 200)
+                body = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["result"]["action"], "read")
+
+            with urllib.request.urlopen(f"{hub.dashboard_url}/api/state", timeout=3.0) as resp:
+                snapshot = json.loads(resp.read().decode("utf-8"))
+            wf = snapshot["workflows"][0]
+            self.assertIn("Codebase Researcher", wf["agents"])
+            self.assertEqual(wf["agents"]["Codebase Researcher"]["active_file"], "tracker/state.py")
+            self.assertEqual(len(wf["file_activities"]), 1)
+        finally:
+            hub.shutdown()
+
+
+class InstallerTests(unittest.TestCase):
+    """Tests for safe MCP config auto-install helpers."""
+
+    def test_create_merge_backup_skip_and_force(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = Path(tmpdir) / "mcp_config.json"
+            entry = build_server_entry(local=False)
+
+            # 1. Create new config file.
+            status, bak = install_to_config(cfg_path, entry)
+            self.assertEqual(status, "created")
+            self.assertIsNone(bak)
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            self.assertIn("agent-tracker", data["mcpServers"])
+
+            # 2. Preserve existing servers on merge and create .bak backup.
+            cfg_path.write_text(
+                json.dumps({"mcpServers": {"other": {"command": "echo"}}}, indent=2),
+                encoding="utf-8",
+            )
+            status, bak = install_to_config(cfg_path, entry)
+            self.assertEqual(status, "updated")
+            self.assertIsNotNone(bak)
+            self.assertTrue(bak.exists())
+            merged = json.loads(cfg_path.read_text(encoding="utf-8"))
+            self.assertIn("other", merged["mcpServers"])
+            self.assertIn("agent-tracker", merged["mcpServers"])
+
+            # 3. Skip when already present unless force=True.
+            status, _ = install_to_config(cfg_path, {"command": "custom"})
+            self.assertEqual(status, "skipped")
+
+            status, _ = install_to_config(cfg_path, {"command": "custom"}, force=True)
+            self.assertEqual(status, "overwritten")
+            forced = json.loads(cfg_path.read_text(encoding="utf-8"))
+            self.assertEqual(forced["mcpServers"]["agent-tracker"]["command"], "custom")
+
+    def test_invalid_json_raises_value_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = Path(tmpdir) / "bad.json"
+            cfg_path.write_text("{bad json", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                install_to_config(cfg_path, build_server_entry())
+
+    def test_install_ui_launcher_creates_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bin_dir = Path(tmpdir) / "bin"
+            launcher = install_ui_launcher(bin_dir)
+            self.assertTrue(launcher.exists())
+            self.assertTrue(launcher.name.startswith("gemini-tracker-dashboard"))
+            content = launcher.read_text(encoding="utf-8")
+            self.assertIn("tracker.localhost", content)
+            self.assertTrue(launcher.stat().st_mode & 0o111)
+
+
+if __name__ == "__main__":
+    unittest.main()
