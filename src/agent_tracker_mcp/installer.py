@@ -237,7 +237,7 @@ def _print_dashboard_summary(
     print("  2. Open the dashboard once a workflow starts:")
     if launcher_installed:
         if launcher_in_path:
-            print(f"     - Command : {UI_COMMAND_NAME}   (run directly without './')")
+            print(f"     - Command : {UI_COMMAND_NAME}")
         elif launcher_path is not None:
             print(f"     - Command : {launcher_path}   (or add {launcher_path.parent} to PATH)")
     print(f"     - URL     : {friendly_url}  (fallback: {fallback_url})")
@@ -335,8 +335,6 @@ def main(argv: list[str] | None = None) -> int:
     launcher_in_path = True
     if not args.no_launcher:
         launcher_path = install_ui_launcher(args.bin_dir, dry_run=args.dry_run)
-        prefix = "[DRY-RUN] " if args.dry_run else ""
-        print(f"{prefix}[OK] Global UI command installed: {launcher_path}")
         path_entries = [Path(p).expanduser().resolve() for p in os.environ.get("PATH", "").split(os.pathsep) if p]
         launcher_in_path = launcher_path.parent.resolve() in path_entries
         if not launcher_in_path:
