@@ -208,6 +208,8 @@ class WorkflowStore:
                 "started_ts": None,
                 "finished_ts": None,
                 "duration_sec": None,
+                "active_file": "",
+                "file_action": "",
             }
             for i, title in enumerate(step_titles)
         ]
@@ -290,6 +292,9 @@ class WorkflowStore:
                 step["detail"] = detail
             if agent_name:
                 step["agent"] = agent_name
+            if clean_file:
+                step["active_file"] = clean_file
+                step["file_action"] = resolved_action
 
             if status == "running":
                 if step["started_ts"] is None or prev_status in _TERMINAL_STEP_STATUSES:
@@ -388,6 +393,8 @@ class WorkflowStore:
                 "started_ts": None,
                 "finished_ts": None,
                 "duration_sec": None,
+                "active_file": "",
+                "file_action": "",
             }
             steps.insert(insert_pos, new_step)
             for idx, step in enumerate(steps):

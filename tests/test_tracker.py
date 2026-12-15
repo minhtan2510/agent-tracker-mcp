@@ -148,12 +148,27 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertIsNotNone(state)
         self.assertIn("Researcher", state["agents"])
         self.assertEqual(state["agents"]["Researcher"]["parent"], "MainAgent")
+        self.assertEqual(state["steps"][0]["active_file"], "tracker/state.py")
+        self.assertEqual(state["steps"][0]["file_action"], "read")
         self.assertEqual(state["agents"]["Researcher"]["active_file"], "tracker/server.py")
         self.assertEqual(state["agents"]["Researcher"]["active_action"], "search")
         self.assertEqual(state["agents"]["UI Refactorer"]["active_file"], "tests/test_tracker.py")
         # Cap of 3 file_activities enforced.
         self.assertEqual(len(state["file_activities"]), 3)
         self.assertEqual(state["file_activities"][0]["file_path"], "tracker/server.py")
+
+    def test_dashboard_contains_step_node_graph_support(self) -> None:
+        dashboard_path = (
+            Path(__file__).resolve().parent.parent
+            / "src"
+            / "agent_tracker_mcp"
+            / "static"
+            / "dashboard.html"
+        )
+        html = dashboard_path.read_text(encoding="utf-8")
+        self.assertIn("node-step-card", html)
+        self.assertIn("stepNodes", html)
+        self.assertIn("selectNodeById", html)
 
 
 class TrackerRuntimeTests(unittest.TestCase):
