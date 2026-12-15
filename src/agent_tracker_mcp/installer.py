@@ -305,6 +305,7 @@ def main(argv: list[str] | None = None) -> int:
             targets = existing if existing else [(clients[0][0], clients[0][1])]
         else:
             targets = _prompt_targets(clients)
+            print("\n" + "-" * 60)
 
     if not targets:
         print("No target configs selected.")
