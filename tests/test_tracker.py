@@ -169,6 +169,31 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertIn("node-step-card", html)
         self.assertIn("stepNodes", html)
         self.assertIn("selectNodeById", html)
+        self.assertIn("conv-group", html)
+        self.assertIn("convOpenState", html)
+
+    def test_conversation_grouping_metadata_and_runtime_fallback(self) -> None:
+        store = WorkflowStore()
+        _, wf_explicit = store.init_workflow(
+            "Task A",
+            ["Step 1"],
+            conversation_id="conv-123",
+            conversation_title="Fix Auth",
+        )
+        self.assertEqual(wf_explicit["conversation_id"], "conv-123")
+        self.assertEqual(wf_explicit["conversation_title"], "Fix Auth")
+
+        _, wf_default = store.init_workflow("Task B", ["Step 1"])
+        self.assertEqual(wf_default["conversation_id"], "default")
+        self.assertEqual(wf_default["conversation_title"], "")
+
+        hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        try:
+            self.assertTrue(hub.start())
+            res = hub.call("init_workflow", {"task_title": "Task C", "step_titles": ["S1"]})
+            self.assertEqual(res["workflow"]["conversation_id"], hub.session_id)
+        finally:
+            hub.shutdown()
 
 
 class TrackerRuntimeTests(unittest.TestCase):

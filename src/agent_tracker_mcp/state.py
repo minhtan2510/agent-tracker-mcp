@@ -185,6 +185,8 @@ class WorkflowStore:
         step_titles: list[str],
         default_agent: str = "MainAgent",
         workflow_id: str | None = None,
+        conversation_id: str = "",
+        conversation_title: str = "",
     ) -> tuple[str, dict[str, Any]]:
         """Initialize a new workflow and set it as active."""
         if not task_title or not task_title.strip():
@@ -217,6 +219,8 @@ class WorkflowStore:
         workflow = {
             "id": wf_id,
             "task_title": task_title.strip(),
+            "conversation_id": (conversation_id or "").strip() or "default",
+            "conversation_title": (conversation_title or "").strip(),
             "default_agent": agent,
             "status": "running",
             "summary": "",

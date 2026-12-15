@@ -8,6 +8,7 @@ import queue
 import threading
 import urllib.error
 import urllib.request
+import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -80,6 +81,7 @@ class TrackerRuntime:
         )
 
         self.store = store if store is not None else WorkflowStore()
+        self.session_id = f"sess-{uuid.uuid4().hex[:8]}"
         self._lifecycle_lock = threading.Lock()
         self._clients_lock = threading.Lock()
         self._sse_clients: list[queue.Queue[str]] = []
@@ -134,6 +136,8 @@ class TrackerRuntime:
                 step_titles=params["step_titles"],
                 default_agent=params.get("default_agent", "MainAgent"),
                 workflow_id=params.get("workflow_id"),
+                conversation_id=params.get("conversation_id", ""),
+                conversation_title=params.get("conversation_title", ""),
             )
             result: Any = {"workflow_id": wf_id, "workflow": summary}
         elif action == "update_step":
@@ -370,7 +374,9 @@ class TrackerRuntime:
 
     def call(self, action: str, params: dict[str, Any] | None = None) -> Any:
         """Execute an action via Hub locally or over HTTP, failing over if Hub died."""
-        payload = params or {}
+        payload = dict(params or {})
+        if action == "init_workflow" and not (payload.get("conversation_id") or "").strip():
+            payload["conversation_id"] = self.session_id
         if self._is_hub:
             return self._dispatch_local(action, payload)
 

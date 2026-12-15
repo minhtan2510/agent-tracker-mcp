@@ -147,6 +147,75 @@
     color: var(--label-3);
   }
 
+  .conv-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+  .conv-header {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 9px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--label-2);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.18s var(--ease-apple), color 0.18s var(--ease-apple);
+  }
+  .conv-header:hover {
+    background: var(--bg-cell);
+    color: var(--label-1);
+  }
+  .conv-header:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .conv-chevron {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+    color: var(--label-3);
+    transition: transform 0.2s var(--ease-apple);
+  }
+  .conv-group.open .conv-chevron {
+    transform: rotate(90deg);
+  }
+  .conv-title {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .conv-count {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--bg-cell);
+    color: var(--label-3);
+    flex-shrink: 0;
+  }
+  .conv-items {
+    display: none;
+    flex-direction: column;
+    gap: 3px;
+    padding-left: 10px;
+    border-left: 1px solid var(--separator);
+    margin-left: 10px;
+  }
+  .conv-group.open .conv-items {
+    display: flex;
+  }
+
   .wf-card {
     width: 100%;
     text-align: left;
@@ -1160,6 +1229,8 @@ window.addEventListener('mouseup', () => {
   canvasArea.classList.remove('panning');
 });
 
+const convOpenState = new Map();
+
 function renderSidebar(workflows, activeId) {
   wfListEl.textContent = '';
   if (!workflows || !workflows.length) {
@@ -1169,28 +1240,92 @@ function renderSidebar(workflows, activeId) {
     wfListEl.appendChild(empty);
     return;
   }
+
+  const groups = [];
+  const groupMap = new Map();
   workflows.forEach((wf) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `wf-card${wf.id === activeId ? ' active' : ''}`;
-    btn.onclick = () => {
-      selectedWorkflowId = wf.id;
-      userPinnedWorkflow = wf.id !== currentSnapshot.active_workflow_id;
-      selectedAgentId = null;
-      hasFittedWorkflowId = null;
-      renderAll();
-    };
-    btn.innerHTML = `
-      <div class="wf-row-top">
-        <span class="wf-dot" style="background: ${statusColor(wf.status)}"></span>
-        <span class="wf-title">${escapeHtml(wf.task_title)}</span>
-      </div>
-      <div class="wf-meta">
-        <span>${wf.completed_steps}/${wf.total_steps} bước</span>
-        <span>${statusLabel(wf.status)}</span>
-      </div>
+    const convId = (wf.conversation_id || 'default').trim() || 'default';
+    if (!groupMap.has(convId)) {
+      const grp = {
+        id: convId,
+        title: '',
+        workflows: [],
+      };
+      groupMap.set(convId, grp);
+      groups.push(grp);
+    }
+    const grp = groupMap.get(convId);
+    grp.workflows.push(wf);
+    if (!grp.title && wf.conversation_title && wf.conversation_title.trim()) {
+      grp.title = wf.conversation_title.trim();
+    }
+  });
+
+  groups.forEach((grp) => {
+    if (!grp.title) {
+      const earliest = grp.workflows[grp.workflows.length - 1];
+      grp.title = earliest ? earliest.task_title : grp.id;
+    }
+
+    const hasRunning = grp.workflows.some(w => w.status === 'running');
+    const hasError = grp.workflows.some(w => w.status === 'error');
+    const hasActive = grp.workflows.some(w => w.id === activeId);
+    const groupStatus = hasRunning ? 'running' : hasError ? 'error' : 'done';
+    const isOpen = convOpenState.has(grp.id)
+      ? convOpenState.get(grp.id)
+      : (groups.length === 1 || hasActive || hasRunning);
+
+    const groupEl = document.createElement('div');
+    groupEl.className = `conv-group${isOpen ? ' open' : ''}`;
+
+    const headerBtn = document.createElement('button');
+    headerBtn.type = 'button';
+    headerBtn.className = 'conv-header';
+    headerBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    headerBtn.innerHTML = `
+      <svg class="conv-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 4 10 8 6 12"></polyline></svg>
+      <span class="wf-dot" style="background: ${statusColor(groupStatus)}"></span>
+      <span class="conv-title" title="${escapeHtml(grp.title)}">${escapeHtml(grp.title)}</span>
+      <span class="conv-count">${grp.workflows.length}</span>
     `;
-    wfListEl.appendChild(btn);
+    headerBtn.onclick = () => {
+      const nextOpen = !groupEl.classList.contains('open');
+      convOpenState.set(grp.id, nextOpen);
+      groupEl.classList.toggle('open', nextOpen);
+      headerBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    };
+
+    const itemsEl = document.createElement('div');
+    itemsEl.className = 'conv-items';
+
+    grp.workflows.forEach((wf) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `wf-card${wf.id === activeId ? ' active' : ''}`;
+      btn.onclick = () => {
+        selectedWorkflowId = wf.id;
+        userPinnedWorkflow = wf.id !== currentSnapshot.active_workflow_id;
+        selectedAgentId = null;
+        hasFittedWorkflowId = null;
+        convOpenState.set(grp.id, true);
+        renderAll();
+      };
+      btn.innerHTML = `
+        <div class="wf-row-top">
+          <span class="wf-dot" style="background: ${statusColor(wf.status)}"></span>
+          <span class="wf-title">${escapeHtml(wf.task_title)}</span>
+        </div>
+        <div class="wf-meta">
+          <span>${wf.completed_steps}/${wf.total_steps} bước</span>
+          <span>${statusLabel(wf.status)}</span>
+        </div>
+      `;
+      itemsEl.appendChild(btn);
+    });
+
+    groupEl.appendChild(headerBtn);
+    groupEl.appendChild(itemsEl);
+    wfListEl.appendChild(groupEl);
   });
 }
 

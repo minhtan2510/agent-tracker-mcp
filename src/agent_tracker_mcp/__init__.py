@@ -42,6 +42,8 @@ def init_workflow(
     task_title: str,
     step_titles: list[str],
     default_agent: str = "MainAgent",
+    conversation_id: str = "",
+    conversation_title: str = "",
 ) -> str:
     """Initialize a new workflow with ordered steps on the Web Dashboard.
 
@@ -49,6 +51,8 @@ def init_workflow(
         task_title: High-level title of the task being executed.
         step_titles: Ordered list of step titles (e.g., ["Analyze", "Implement", "Test"]).
         default_agent: Default agent role assigned to steps.
+        conversation_id: Optional conversation/thread ID to group related workflows in the sidebar.
+        conversation_title: Optional human-readable label for the conversation group.
     """
     global _current_workflow_id
     _ensure_started()
@@ -59,6 +63,8 @@ def init_workflow(
                 "task_title": task_title,
                 "step_titles": step_titles,
                 "default_agent": default_agent,
+                "conversation_id": conversation_id,
+                "conversation_title": conversation_title,
             },
         )
     except Exception as exc:
