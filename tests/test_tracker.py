@@ -445,6 +445,30 @@ class TrackerRuntimeTests(unittest.TestCase):
         finally:
             hub.shutdown()
 
+    def test_startup_update_check_and_endpoint(self) -> None:
+        hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        hub._get_local_commit_sha = lambda: "1111111aaaaaaa"  # type: ignore[method-assign]
+        hub._fetch_remote_commit_sha = lambda url="", timeout=3.0: "2222222bbbbbbb"  # type: ignore[method-assign]
+        try:
+            self.assertTrue(hub.start())
+            res = hub.check_for_updates()
+            self.assertTrue(res["checked"])
+            self.assertTrue(res["update_available"])
+            self.assertEqual(res["local_sha"], "1111111")
+            self.assertEqual(res["remote_sha"], "2222222")
+
+            with urllib.request.urlopen(f"{hub._internal_url}/api/update-status", timeout=3.0) as resp:
+                self.assertEqual(resp.status, 200)
+                data = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(data["update_available"])
+            self.assertEqual(data["update_cmd"], "uv cache clean --force agent-tracker-mcp")
+
+            hub._fetch_remote_commit_sha = lambda url="", timeout=3.0: "1111111aaaaaaa"  # type: ignore[method-assign]
+            res_same = hub.check_for_updates()
+            self.assertFalse(res_same["update_available"])
+        finally:
+            hub.shutdown()
+
 
 class InstallerTests(unittest.TestCase):
     """Tests for safe MCP config auto-install helpers."""

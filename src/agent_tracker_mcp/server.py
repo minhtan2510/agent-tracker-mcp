@@ -11,6 +11,7 @@ import urllib.request
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,8 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_DISPLAY_HOST = "agent-tracker.localhost"
 DEFAULT_PORT = 8765
 DEFAULT_SSE_HEARTBEAT = 15.0
+GITHUB_COMMIT_API = "https://api.github.com/repos/minhtan2510/agent-tracker-mcp/commits/main"
+UPDATE_COMMAND = "uv cache clean --force agent-tracker-mcp"
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _DASHBOARD_PATH = _STATIC_DIR / "dashboard.html"
@@ -84,12 +87,21 @@ class TrackerRuntime:
         self.session_id = f"sess-{uuid.uuid4().hex[:8]}"
         self._lifecycle_lock = threading.Lock()
         self._clients_lock = threading.Lock()
+        self._update_lock = threading.Lock()
         self._sse_clients: list[queue.Queue[str]] = []
         self._stop_event = threading.Event()
 
         self._server: _ReusableThreadingHTTPServer | None = None
         self._server_thread: threading.Thread | None = None
         self._is_hub = False
+        self._update_checked_started = False
+        self._update_status: dict[str, Any] = {
+            "checked": False,
+            "update_available": False,
+            "local_sha": "",
+            "remote_sha": "",
+            "update_cmd": UPDATE_COMMAND,
+        }
 
     @property
     def is_hub(self) -> bool:
@@ -111,6 +123,75 @@ class TrackerRuntime:
         if _DASHBOARD_PATH.is_file():
             return _DASHBOARD_PATH.read_bytes()
         return b"<html><body><h1>Dashboard template missing.</h1></body></html>"
+
+    @staticmethod
+    def _get_local_commit_sha() -> str:
+        """Return installed VCS commit SHA from package metadata when installed from Git."""
+        try:
+            dist = metadata.distribution("agent-tracker-mcp")
+            raw = dist.read_text("direct_url.json")
+            if not raw:
+                return ""
+            info = json.loads(raw)
+            vcs_info = info.get("vcs_info") or {}
+            return str(vcs_info.get("commit_id") or "").strip()
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _fetch_remote_commit_sha(url: str = GITHUB_COMMIT_API, timeout: float = 3.0) -> str:
+        """Fetch the latest commit SHA on main from GitHub API."""
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "agent-tracker-mcp",
+                "Accept": "application/vnd.github+json",
+            },
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return str(data.get("sha") or "").strip()
+
+    def check_for_updates(self) -> dict[str, Any]:
+        """Compare installed Git commit SHA with GitHub main once on startup."""
+        local_sha = self._get_local_commit_sha()
+        remote_sha = ""
+        if local_sha:
+            try:
+                remote_sha = self._fetch_remote_commit_sha()
+            except Exception:
+                remote_sha = ""
+        status = {
+            "checked": True,
+            "update_available": bool(local_sha and remote_sha and local_sha != remote_sha),
+            "local_sha": local_sha[:7] if local_sha else "",
+            "remote_sha": remote_sha[:7] if remote_sha else "",
+            "update_cmd": UPDATE_COMMAND,
+        }
+        with self._update_lock:
+            self._update_status = status
+        return dict(status)
+
+    def get_update_status(self) -> dict[str, Any]:
+        """Return the cached startup update check result."""
+        with self._update_lock:
+            return dict(self._update_status)
+
+    def _start_update_check(self) -> None:
+        """Run the GitHub update check once in a background daemon thread."""
+        if os.environ.get("AGENT_TRACKER_SKIP_UPDATE_CHECK", "").strip().lower() in ("1", "true", "yes"):
+            with self._update_lock:
+                self._update_status["checked"] = True
+            return
+        if self._update_checked_started:
+            return
+        self._update_checked_started = True
+        threading.Thread(
+            target=self.check_for_updates,
+            name="agent-tracker-update-check",
+            daemon=True,
+        ).start()
 
     def broadcast_state(self) -> None:
         """Push the latest workflow snapshot to connected SSE clients (skip if none)."""
@@ -248,6 +329,8 @@ class TrackerRuntime:
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     self.wfile.write(body)
+                elif path == "/api/update-status":
+                    self._send_json(200, runtime.get_update_status())
                 elif path == "/events":
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
@@ -347,6 +430,7 @@ class TrackerRuntime:
                 daemon=True,
             )
             self._server_thread.start()
+            self._start_update_check()
             if os.environ.get("AGENT_TRACKER_OPEN_BROWSER", "").strip().lower() in ("1", "true", "yes"):
                 threading.Thread(
                     target=webbrowser.open,

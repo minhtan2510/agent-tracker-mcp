@@ -315,6 +315,29 @@
   .tag-pill.done { background: var(--green-tint); border-color: rgba(50, 215, 75, 0.35); color: var(--green); }
   .tag-pill.error { background: var(--red-tint); border-color: rgba(255, 69, 58, 0.35); color: var(--red); }
 
+  .update-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--r-pill);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: var(--amber-tint);
+    border: 1px solid rgba(255, 159, 10, 0.35);
+    color: var(--amber);
+    cursor: pointer;
+    transition: background 0.2s var(--ease-apple), border-color 0.2s var(--ease-apple), color 0.2s var(--ease-apple);
+  }
+  .update-pill[hidden] { display: none; }
+  .update-pill:hover { background: rgba(255, 159, 10, 0.22); }
+  .update-pill.copied {
+    background: var(--green-tint);
+    border-color: rgba(50, 215, 75, 0.35);
+    color: var(--green);
+  }
+
   .insp-open-btn {
     display: none;
     font: inherit;
@@ -904,6 +927,7 @@
         <div class="topbar-sub" id="wf-sub">Chờ agent khởi tạo workflow qua MCP...</div>
       </div>
       <div class="topbar-right">
+        <button type="button" class="update-pill" id="update-pill" hidden></button>
         <span class="tag-pill" id="wf-status-pill">Idle</span>
         <button type="button" class="insp-open-btn" id="insp-open-btn" onclick="toggleInspector(true)">Inspector</button>
       </div>
@@ -2300,6 +2324,40 @@ evtSource.onerror = () => {
   connPillEl.textContent = 'Offline';
   connPillEl.classList.add('offline');
 };
+
+function checkUpdateStatus(retries = 1) {
+  const pill = document.getElementById('update-pill');
+  if (!pill) return;
+  fetch('/api/update-status')
+    .then(r => r.json())
+    .then(info => {
+      if (!info || !info.checked) {
+        if (retries > 0) setTimeout(() => checkUpdateStatus(retries - 1), 2500);
+        return;
+      }
+      if (!info.update_available) {
+        pill.hidden = true;
+        return;
+      }
+      const cmd = info.update_cmd || 'uv cache clean --force agent-tracker-mcp';
+      pill.textContent = `Update available (${info.remote_sha || 'new'})`;
+      pill.title = `Bản mới ${info.remote_sha || ''} (hiện tại ${info.local_sha || ''}). Click để copy: ${cmd}`;
+      pill.hidden = false;
+      pill.onclick = () => {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(cmd).catch(() => {});
+        }
+        pill.classList.add('copied');
+        pill.textContent = 'Copied update cmd!';
+        setTimeout(() => {
+          pill.classList.remove('copied');
+          pill.textContent = `Update available (${info.remote_sha || 'new'})`;
+        }, 2200);
+      };
+    })
+    .catch(() => {});
+}
+checkUpdateStatus(1);
 </script>
 </body>
 </html>
