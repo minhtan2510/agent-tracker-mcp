@@ -926,6 +926,8 @@ let hasFittedWorkflowId = null;
 let zoom = 1;
 let panX = 0;
 let panY = 0;
+let lastMountedGraphSignature = null;
+let lastRenderedNodes = [];
 
 const appEl = document.getElementById('app');
 const connPillEl = document.getElementById('conn-pill');
@@ -1488,6 +1490,7 @@ function renderSidebar(workflows, activeId) {
         userPinnedWorkflow = wf.id !== currentSnapshot.active_workflow_id;
         selectedAgentId = null;
         hasFittedWorkflowId = null;
+        lastMountedGraphSignature = null;
         convOpenState.set(grp.id, true);
         renderAll();
       };
@@ -1634,6 +1637,7 @@ function mountGraph(nodes) {
           tBtn.onclick = (ev) => {
             ev.stopPropagation();
             stepExpandState.set(a.expandKey, !a.isExpanded);
+            lastMountedGraphSignature = null;
             renderAll();
           };
         }
@@ -1699,7 +1703,8 @@ function updateSelection() {
 
 function selectNodeById(nodeId) {
   selectedAgentId = nodeId;
-  renderAll();
+  updateSelection();
+  renderInspector(lastRenderedNodes, getSelectedWorkflow());
   if (appEl.classList.contains('insp-closed')) toggleInspector(true);
 }
 
@@ -1797,7 +1802,7 @@ function renderInspector(nodes, wf) {
             </div>
             <div class="insp-meta-row">
               <span class="insp-meta-key">Thời gian</span>
-              <span class="mono">${escapeHtml(formatDuration(computeLiveDuration(a.stepData)))}</span>
+              <span class="mono" data-live-step-dur="${escapeHtml(a.stepData.id)}">${escapeHtml(formatDuration(computeLiveDuration(a.stepData)))}</span>
             </div>
             ${a.activeFile ? `
             <div class="insp-meta-row">
@@ -1871,6 +1876,27 @@ function renderInspector(nodes, wf) {
   `;
 }
 
+function computeGraphSignature(wf) {
+  if (!wf) return 'empty';
+  const expandEntries = [];
+  stepExpandState.forEach((v, k) => {
+    if (k.startsWith(`${wf.id}::`)) expandEntries.push(`${k}=${v ? 1 : 0}`);
+  });
+  const stepSummary = (wf.steps || [])
+    .map(s => `${s.id}:${s.status}:${s.agent || ''}:${s.active_file || ''}:${s.detail || ''}`)
+    .join('|');
+  return [
+    wf.id,
+    wf.status,
+    wf.updated_at || '',
+    Object.keys(wf.agents || {}).length,
+    (wf.file_activities || []).length,
+    (wf.logs || []).length,
+    stepSummary,
+    expandEntries.join(',')
+  ].join('::');
+}
+
 function renderAll() {
   if (!userPinnedWorkflow && currentSnapshot.active_workflow_id) {
     selectedWorkflowId = currentSnapshot.active_workflow_id;
@@ -1878,11 +1904,18 @@ function renderAll() {
   const wf = getSelectedWorkflow();
   renderSidebar(currentSnapshot.workflows, wf ? wf.id : null);
 
-  const nodes = buildAgentGraph(wf);
-  const agentCount = nodes.filter(n => n.nodeType === 'agent').length;
-  updateTopbarMeta(wf, agentCount);
-  mountGraph(nodes);
-  renderInspector(nodes, wf);
+  const nextSig = computeGraphSignature(wf);
+  if (nextSig !== lastMountedGraphSignature) {
+    lastMountedGraphSignature = nextSig;
+    lastRenderedNodes = buildAgentGraph(wf);
+    const agentCount = lastRenderedNodes.filter(n => n.nodeType === 'agent').length;
+    updateTopbarMeta(wf, agentCount);
+    mountGraph(lastRenderedNodes);
+    renderInspector(lastRenderedNodes, wf);
+  } else {
+    const agentCount = lastRenderedNodes.filter(n => n.nodeType === 'agent').length;
+    updateTopbarMeta(wf, agentCount);
+  }
 
   if (wf && hasFittedWorkflowId !== wf.id) {
     hasFittedWorkflowId = wf.id;
@@ -1894,10 +1927,22 @@ function renderAll() {
 setInterval(() => {
   const wf = getSelectedWorkflow();
   if (!wf) return;
-  const hasRunning = wf.status === 'running' || (wf.steps || []).some(s => s.status === 'running');
-  if (hasRunning) {
-    const nodes = Object.keys(wf.agents || {}).length || 1;
-    updateTopbarMeta(wf, nodes);
+  const runningSteps = (wf.steps || []).filter(s => s.status === 'running');
+  if (wf.status === 'running' || runningSteps.length) {
+    const agentCount = lastRenderedNodes.filter(n => n.nodeType === 'agent').length || Object.keys(wf.agents || {}).length || 1;
+    updateTopbarMeta(wf, agentCount);
+    runningSteps.forEach((s) => {
+      const dur = formatDuration(computeLiveDuration(s));
+      const stepEl = nodeEls.get(`step-${s.id}`);
+      if (stepEl) {
+        const roleEl = stepEl.querySelector('.node-role');
+        if (roleEl && dur && dur !== '—') {
+          roleEl.textContent = `Step ${s.id} · ${dur}`;
+        }
+      }
+      const inspDurEl = document.querySelector(`[data-live-step-dur="${s.id}"]`);
+      if (inspDurEl) inspDurEl.textContent = dur;
+    });
   }
 }, 1000);
 

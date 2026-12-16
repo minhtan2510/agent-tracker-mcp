@@ -1,11 +1,13 @@
 # agent-tracker-mcp
 
-Real-time Node Graph and workflow progress dashboard MCP server for coding agents. It streams live workflow steps, subagent hierarchies, and granular file operations (`read`, `edit`, `write`, `search`, `delete`) to a local web dashboard with zero external dependencies beyond the `mcp` SDK.
+Real-time Node Graph and workflow progress dashboard MCP server for coding agents. It streams live workflow steps, subagent hierarchies, and granular activities (`read`, `edit`, `write`, `search`, `research`, `delete`) to a local web dashboard with zero external dependencies beyond the `mcp` SDK.
 
 ## Features
 
-- **Live Node Graph**: Visualizes `MainAgent` and subagent hierarchies as an interactive SVG Bezier node graph with animated edges for running steps and live status indicators.
-- **Granular File Activity**: Tracks which agent is reading, editing, writing, searching, or deleting files in real time via `update_step` and `report_file_activity`.
+- **4-Layer Live Node Graph**: Visualizes `MainAgent` → `Subagent` → `Step` → `Activity` cards (`READ`, `EDIT`, `WRITE`, `SEARCH`, `RESEARCH`, `DELETE`) as an interactive SVG Bezier graph with animated dashed edges for active work and collapsible per-step activity branches.
+- **Conversation Accordion Sidebar**: Groups related workflows by `conversation_id` (or automatically per runtime session) into collapsible sidebar sections.
+- **Granular File & Research Activity**: Tracks which agent is reading, editing, writing, searching, researching, or deleting files in real time via `update_step` and `report_file_activity`, with automatic step association and deduplication.
+- **Token- & Performance-Optimized**: Compact tool schemas/responses, auto-completion of prior running steps when advancing, compact state slicing, and zero-deepcopy SSE broadcasting (skipped automatically when no browser tabs are connected).
 - **Multi-Session Hub/Client Runtime**: The first MCP process binds the HTTP/SSE server as the **Hub**; additional concurrent agent sessions automatically run in **Client** mode and forward RPCs to the same dashboard.
 - **Zero-Config Installer**: `agent-tracker-install` detects Antigravity, Cursor, and Claude Desktop configs, creates a `.bak` backup before merging, and installs a global `gemini-tracker-dashboard` command.
 
@@ -110,13 +112,13 @@ agent-tracker-mcp/
 
 | Tool | Description | Key Arguments |
 | :--- | :--- | :--- |
-| `init_workflow` | Initialize a new workflow and return the dashboard URL | `task_title`, `step_titles`, `default_agent` |
-| `update_step` | Update step status, agent role, parent edge, and active file | `step_index`, `status`, `detail`, `agent_name`, `parent_agent`, `active_file`, `file_action` |
-| `report_file_activity` | Log granular file operations (`read`, `edit`, `write`, `search`, `delete`) | `agent_name`, `action`, `file_path`, `detail`, `parent_agent` |
+| `init_workflow` | Initialize a new workflow and return a compact `ok <id>` response | `task_title`, `step_titles`, `default_agent`, `conversation_id`, `conversation_title` |
+| `update_step` | Update step status (auto-completes prior running steps), agent role, and active file | `step_index`, `status`, `detail`, `agent_name`, `parent_agent`, `active_file`, `file_action` |
+| `report_file_activity` | Log granular file/research ops (`read`, `edit`, `write`, `search`, `research`, `delete`) | `agent_name`, `action`, `file_path`, `detail`, `parent_agent`, `step_index` |
 | `add_step` | Dynamically insert a new pending step into the workflow | `title`, `agent_name`, `after_step` |
 | `log_event` | Append a structured event (`info`, `success`, `warn`, `error`) | `message`, `level`, `agent_name` |
 | `finish_workflow` | Mark a workflow as `done` or `error` and record duration | `status`, `summary` |
-| `get_workflow_state` | Retrieve the full workflow snapshot as JSON | `workflow_id` |
+| `get_workflow_state` | Retrieve compact workflow JSON (latest 5 logs/activities by default, stripped internal timestamps) | `workflow_id`, `max_logs`, `max_activities` |
 
 ## Configuration
 

@@ -175,6 +175,8 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertIn("stepExpandState", html)
         self.assertIn("act-research", html)
         self.assertIn("step-toggle-btn", html)
+        self.assertIn("computeGraphSignature", html)
+        self.assertIn("data-live-step-dur", html)
 
     def test_conversation_grouping_metadata_and_runtime_fallback(self) -> None:
         store = WorkflowStore()

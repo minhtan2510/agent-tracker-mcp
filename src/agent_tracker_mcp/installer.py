@@ -144,10 +144,10 @@ def install_ui_launcher(
     *,
     dry_run: bool = False,
 ) -> Path:
-    """Install a global `agent-tracker-ui` launcher into bin_dir (~/.local/bin).
+    """Install a global `gemini-tracker-dashboard` launcher into bin_dir (~/.local/bin).
 
-    On Windows, writes `agent-tracker-ui.cmd` alongside `agent-tracker-ui.py`.
-    On POSIX (Linux/macOS), writes an executable `agent-tracker-ui` script.
+    On Windows, writes `gemini-tracker-dashboard.cmd` alongside `gemini-tracker-dashboard.py`.
+    On POSIX (Linux/macOS), writes an executable `gemini-tracker-dashboard` script.
     """
     target_dir = (bin_dir or default_bin_dir()).expanduser()
     is_windows = platform.system() == "Windows"
