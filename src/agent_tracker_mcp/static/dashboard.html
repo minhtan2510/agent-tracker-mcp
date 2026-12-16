@@ -434,6 +434,21 @@
     0%, 100% { transform: scale(1); opacity: 1; }
     50% { transform: scale(1.38); opacity: 0.55; }
   }
+  @keyframes nodeEnter {
+    0% { opacity: 0; transform: scale(0.94); }
+    100% { opacity: 1; transform: scale(1); }
+  }
+  @keyframes stepHaloPulse {
+    0% {
+      box-shadow: 0 0 0 0 rgba(255, 159, 10, 0.52), 0 0 28px rgba(255, 159, 10, 0.22), 0 12px 30px rgba(0, 0, 0, 0.44);
+    }
+    65% {
+      box-shadow: 0 0 0 11px rgba(255, 159, 10, 0), 0 0 34px rgba(255, 159, 10, 0.28), 0 12px 30px rgba(0, 0, 0, 0.44);
+    }
+    100% {
+      box-shadow: 0 0 28px rgba(255, 159, 10, 0.16), 0 12px 30px rgba(0, 0, 0, 0.44);
+    }
+  }
 
   /* Agent Node Cards */
   .node-card {
@@ -449,8 +464,21 @@
     padding: 14px;
     cursor: pointer;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
-    transition: transform 0.28s var(--ease-apple), box-shadow 0.28s var(--ease-apple), border-color 0.28s var(--ease-apple);
+    transition:
+      left 0.32s var(--ease-apple),
+      top 0.32s var(--ease-apple),
+      transform 0.28s var(--ease-apple),
+      box-shadow 0.32s var(--ease-apple),
+      border-color 0.32s var(--ease-apple),
+      background 0.32s var(--ease-apple),
+      opacity 0.28s var(--ease-apple);
     z-index: 2;
+  }
+  .node-card.node-entering {
+    animation: nodeEnter 0.32s var(--ease-apple);
+  }
+  .node-card.step-just-activated {
+    animation: stepHaloPulse 0.72s var(--ease-apple);
   }
   .node-card:hover {
     transform: translateY(-2px);
@@ -554,6 +582,11 @@
     stroke-width: 1.2;
     stroke-dasharray: 4 6;
     pointer-events: none;
+    transition: r 0.32s var(--ease-apple), cx 0.32s var(--ease-apple), cy 0.32s var(--ease-apple);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .node-card, .guide-ring, .edge-line { transition: none !important; }
+    .node-card.node-entering, .node-card.step-just-activated { animation: none !important; }
   }
   .node-card.node-step-card {
     min-height: 122px;
@@ -1662,9 +1695,17 @@ function updateTopbarMeta(wf, agentCount) {
   wfProgressFillEl.style.width = `${pct}%`;
 }
 
-function mountGraph(nodes) {
-  nodeEls.clear();
-  stage.querySelectorAll('.node-card').forEach(el => el.remove());
+let lastMountedWorkflowId = null;
+const prevNodeStatusMap = new Map();
+
+function mountGraph(nodes, wfId = null) {
+  const isWorkflowSwitch = wfId !== lastMountedWorkflowId;
+  if (!nodes.length || isWorkflowSwitch) {
+    nodeEls.clear();
+    prevNodeStatusMap.clear();
+    stage.querySelectorAll('.node-card').forEach(el => el.remove());
+    lastMountedWorkflowId = nodes.length ? wfId : null;
+  }
   edgesSvg.innerHTML = '';
 
   if (!nodes.length) {
@@ -1679,12 +1720,24 @@ function mountGraph(nodes) {
     selectedAgentId = (runningNode || nodes[0]).id;
   }
 
-  // 1. Mount HTML node cards first so DOM measurements are exact
+  const nextIds = new Set(nodes.map(n => n.id));
+  Array.from(nodeEls.entries()).forEach(([id, el]) => {
+    if (!nextIds.has(id)) {
+      el.remove();
+      nodeEls.delete(id);
+    }
+  });
+
+  const isIncrementalUpdate = nodeEls.size > 0;
+
+  // 1. Mount or reconcile HTML node cards so position/status transitions stay smooth
   nodes.forEach((a) => {
     const isStep = a.nodeType === 'step';
     const isAction = a.nodeType === 'action';
     const isActionMore = a.nodeType === 'action-more';
-    const card = document.createElement('div');
+    const isExisting = nodeEls.has(a.id);
+    const card = isExisting ? nodeEls.get(a.id) : document.createElement('div');
+
     const typeClass = isStep
       ? ' node-step-card'
       : isAction
@@ -1692,7 +1745,9 @@ function mountGraph(nodes) {
         : isActionMore
           ? ' node-action-card node-action-more'
           : (a.isRootCenter ? ' node-root-card' : '');
-    card.className = `node-card${typeClass} status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}`;
+    const keepEntering = card.classList.contains('node-entering') ? ' node-entering' : '';
+    const keepHalo = card.classList.contains('step-just-activated') ? ' step-just-activated' : '';
+    card.className = `node-card${typeClass} status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}${keepEntering}${keepHalo}`;
     card.style.left = a.x + 'px';
     card.style.top = a.y + 'px';
     card.setAttribute('role', 'button');
@@ -1717,15 +1772,16 @@ function mountGraph(nodes) {
     card.onclick = select;
     card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } };
 
+    let nextHtml = '';
     if (isActionMore) {
-      card.innerHTML = `
+      nextHtml = `
         <div class="node-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
         <div class="node-step">${escapeHtml(a.detail)}</div>
       `;
     } else if (isAction) {
       const countBadge = a.count > 1 ? `<span class="action-count-pill">×${a.count}</span>` : '';
       const subDetail = a.detail || a.filePath;
-      card.innerHTML = `
+      nextHtml = `
         <div class="node-title-row">
           <span class="act-badge act-${escapeHtml(a.actionType)}">${escapeHtml(a.actionType)}</span>
           ${countBadge}
@@ -1746,7 +1802,7 @@ function mountGraph(nodes) {
         ? `<button type="button" class="step-toggle-btn" title="${a.isExpanded ? 'Thu gọn hoạt động' : 'Mở rộng hoạt động'}">${a.isExpanded ? '▾' : '▸'} ${a.actionCount}</button>`
         : '';
 
-      card.innerHTML = `
+      nextHtml = `
         <div class="node-head">
           ${iconMarkup}
           <div class="node-title-wrap">
@@ -1766,7 +1822,11 @@ function mountGraph(nodes) {
           <span class="${fileClass}">${escapeHtml(fileText)}</span>
         </div>
       `;
+    }
 
+    if (card.dataset.renderHtml !== nextHtml) {
+      card.innerHTML = nextHtml;
+      card.dataset.renderHtml = nextHtml;
       if (isStep && a.actionCount > 0) {
         const tBtn = card.querySelector('.step-toggle-btn');
         if (tBtn) {
@@ -1779,9 +1839,31 @@ function mountGraph(nodes) {
         }
       }
     }
-    stage.appendChild(card);
-    nodeEls.set(a.id, card);
+
+    if (!isExisting) {
+      stage.appendChild(card);
+      nodeEls.set(a.id, card);
+      if (isIncrementalUpdate) {
+        card.classList.add('node-entering');
+        const clearEnter = () => card.classList.remove('node-entering');
+        card.addEventListener('animationend', clearEnter, { once: true });
+        setTimeout(clearEnter, 360);
+      }
+    }
+
+    const prevStatus = prevNodeStatusMap.get(a.id);
+    if (isStep && a.status === 'running' && prevStatus && prevStatus !== 'running') {
+      card.classList.remove('node-entering', 'step-just-activated');
+      void card.offsetWidth;
+      card.classList.add('step-just-activated');
+      const clearHalo = () => card.classList.remove('step-just-activated');
+      card.addEventListener('animationend', clearHalo, { once: true });
+      setTimeout(clearHalo, 760);
+    }
   });
+
+  prevNodeStatusMap.clear();
+  nodes.forEach(a => prevNodeStatusMap.set(a.id, a.status));
 
   // 2. Draw subtle concentric guide rings behind edges
   if (graphLayoutMeta && Array.isArray(graphLayoutMeta.radii)) {
@@ -2097,7 +2179,7 @@ function renderAll() {
     lastRenderedNodes = buildAgentGraph(wf);
     const agentCount = lastRenderedNodes.filter(n => n.nodeType === 'agent').length;
     updateTopbarMeta(wf, agentCount);
-    mountGraph(lastRenderedNodes);
+    mountGraph(lastRenderedNodes, wf ? wf.id : null);
     renderInspector(lastRenderedNodes, wf);
   } else {
     const agentCount = lastRenderedNodes.filter(n => n.nodeType === 'agent').length;
