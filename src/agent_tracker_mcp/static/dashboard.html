@@ -541,6 +541,20 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .node-card.node-root-card {
+    border-width: 2px;
+    box-shadow: 0 0 36px rgba(10, 132, 255, 0.16), 0 14px 36px rgba(0, 0, 0, 0.5);
+  }
+  .node-card.node-root-card.status-running {
+    box-shadow: 0 0 36px rgba(255, 159, 10, 0.22), 0 14px 36px rgba(0, 0, 0, 0.5);
+  }
+  .guide-ring {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.06);
+    stroke-width: 1.2;
+    stroke-dasharray: 4 6;
+    pointer-events: none;
+  }
   .node-card.node-step-card {
     min-height: 122px;
   }
@@ -909,10 +923,13 @@ const NODE_W = 256;
 const ACTION_W = 214;
 const MAX_ACTION_CARDS_PER_STEP = 5;
 const NODE_H_EST = 132;
-const H_GAP = 48;
-const V_GAP = 72;
-const PAD_X = 64;
-const PAD_Y = 48;
+const ACTION_H_EST = 96;
+const RADIAL_RING_BASE = 270;
+const RADIAL_RING_STEP = 230;
+const RADIAL_ARC_GAP = 32;
+const PAD_X = 84;
+const PAD_Y = 84;
+let graphLayoutMeta = { cx: 380, cy: 260, radii: [] };
 
 const stepExpandState = new Map();
 
@@ -1207,10 +1224,12 @@ function buildAgentGraph(wf) {
     const stepFiles = dedupList.length ? dedupList : (matchingFiles.length ? matchingFiles : ownerFiles);
 
     const expandKey = `${wf.id}::step-${s.id}`;
+    const hasRunningStep = rawSteps.some(st => st.status === 'running');
+    const isSelectedStep = selectedAgentId === `step-${s.id}`;
     const isExpanded = dedupList.length > 0 && (
       stepExpandState.has(expandKey)
         ? stepExpandState.get(expandKey)
-        : (s.status === 'running' || s.id === latestActiveStepId || stepsWithActivitiesCount <= 2)
+        : (s.status === 'running' || isSelectedStep || (!hasRunningStep && s.id === latestActiveStepId))
     );
 
     const stepNode = {
@@ -1289,73 +1308,185 @@ function buildAgentGraph(wf) {
     }
   });
 
-  // Hierarchical tree auto-layout
+  // Concentric radial auto-layout with Main Agent at center
   const nodes = [...Array.from(map.values()), ...stepNodes, ...actionNodes];
+  const nodeById = new Map(nodes.map(n => [n.id, n]));
   const childrenMap = new Map();
   nodes.forEach(n => childrenMap.set(n.id, []));
-  const roots = [];
+
+  const centerNode = map.get(defaultAgent) || Array.from(map.values())[0] || nodes[0];
+  if (centerNode) {
+    centerNode.isRootCenter = true;
+  }
+
+  const extraRoots = [];
   nodes.forEach((n) => {
-    if (n.parent && (map.has(n.parent) || stepMap.has(n.parent) || actionMap.has(n.parent)) && n.parent !== n.id) {
+    if (centerNode && n.id === centerNode.id) return;
+    if (n.parent && nodeById.has(n.parent) && n.parent !== n.id) {
       childrenMap.get(n.parent).push(n);
+    } else if (centerNode) {
+      childrenMap.get(centerNode.id).push(n);
     } else {
-      roots.push(n);
+      extraRoots.push(n);
     }
   });
 
-  const widthCache = new Map();
-  const visitedWidth = new Set();
-  function calcSubtreeWidth(id) {
-    if (widthCache.has(id)) return widthCache.get(id);
-    const selfNode = map.get(id) || stepMap.get(id) || actionMap.get(id);
-    const selfW = (selfNode && selfNode.nodeW) ? selfNode.nodeW : NODE_W;
-    if (visitedWidth.has(id)) return selfW;
-    visitedWidth.add(id);
-    const kids = childrenMap.get(id) || [];
-    if (!kids.length) {
-      widthCache.set(id, selfW);
-      return selfW;
-    }
-    const kidsTotal = kids.reduce((acc, k) => acc + calcSubtreeWidth(k.id), 0) + H_GAP * (kids.length - 1);
-    const w = Math.max(selfW, kidsTotal);
-    widthCache.set(id, w);
-    return w;
+  function estHeight(n) {
+    return (n.nodeType === 'action' || n.nodeType === 'action-more') ? ACTION_H_EST : NODE_H_EST;
   }
 
-  let maxX = 0;
-  let maxY = 0;
-  const visitedPos = new Set();
-  function assignPos(node, leftX, depth) {
-    if (visitedPos.has(node.id)) return;
-    visitedPos.add(node.id);
-    const selfW = node.nodeW || NODE_W;
-    const subW = calcSubtreeWidth(node.id);
-    node.x = Math.round(leftX + (subW - selfW) / 2);
-    node.y = Math.round(PAD_Y + depth * (NODE_H_EST + V_GAP));
-    maxX = Math.max(maxX, node.x + selfW);
-    maxY = Math.max(maxY, node.y + NODE_H_EST);
+  const weightCache = new Map();
+  const visitedWeight = new Set();
+  function calcAngularWeight(id) {
+    if (weightCache.has(id)) return weightCache.get(id);
+    const selfNode = nodeById.get(id);
+    const baseW = (selfNode && (selfNode.nodeType === 'action' || selfNode.nodeType === 'action-more')) ? 0.85 : 1;
+    if (visitedWeight.has(id)) return baseW;
+    visitedWeight.add(id);
+    const kids = childrenMap.get(id) || [];
+    if (!kids.length) {
+      weightCache.set(id, baseW);
+      return baseW;
+    }
+    const kidsSum = kids.reduce((acc, k) => acc + calcAngularWeight(k.id), 0);
+    const total = Math.max(baseW, kidsSum);
+    weightCache.set(id, total);
+    return total;
+  }
+
+  // Assign depth & angular position clockwise starting from 12 o'clock (-PI/2)
+  const depthBuckets = new Map();
+  const visitedLayout = new Set();
+  function assignAngles(node, depth, aStart, aEnd) {
+    if (!node || visitedLayout.has(node.id)) return;
+    visitedLayout.add(node.id);
+    node.depth = depth;
+    node.angle = (aStart + aEnd) / 2;
+    if (!depthBuckets.has(depth)) depthBuckets.set(depth, []);
+    depthBuckets.get(depth).push(node);
 
     const kids = childrenMap.get(node.id) || [];
-    let cursorX = leftX;
-    const kidsTotal = kids.reduce((acc, k) => acc + calcSubtreeWidth(k.id), 0) + Math.max(0, kids.length - 1) * H_GAP;
-    if (kidsTotal < subW) {
-      cursorX += (subW - kidsTotal) / 2;
+    if (!kids.length) return;
+
+    if (depth === 0) {
+      // Root distributes full 360deg clockwise starting at 12 o'clock
+      const totalW = kids.reduce((acc, k) => acc + calcAngularWeight(k.id), 0) || 1;
+      let cursor = -Math.PI / 2;
+      kids.forEach((k) => {
+        const span = (calcAngularWeight(k.id) / totalW) * Math.PI * 2;
+        assignAngles(k, depth + 1, cursor, cursor + span);
+        cursor += span;
+      });
+      return;
     }
+
+    // Sub-branches fan out symmetrically around parent's angle
+    const totalW = kids.reduce((acc, k) => acc + calcAngularWeight(k.id), 0) || 1;
+    const parentSpan = Math.max(0.28, aEnd - aStart);
+    const desiredSpan = Math.min(Math.PI * 1.15, Math.max(parentSpan, kids.length * 0.34));
+    let cursor = node.angle - desiredSpan / 2;
     kids.forEach((k) => {
-      const kw = calcSubtreeWidth(k.id);
-      assignPos(k, cursorX, depth + 1);
-      cursorX += kw + H_GAP;
+      const span = (calcAngularWeight(k.id) / totalW) * desiredSpan;
+      assignAngles(k, depth + 1, cursor, cursor + span);
+      cursor += span;
     });
   }
 
-  let rootCursor = PAD_X;
-  roots.forEach((r) => {
-    const rw = calcSubtreeWidth(r.id);
-    assignPos(r, rootCursor, 0);
-    rootCursor += rw + H_GAP;
+  if (centerNode) {
+    assignAngles(centerNode, 0, -Math.PI / 2, Math.PI * 1.5);
+  }
+  extraRoots.forEach((r, idx) => {
+    const a = -Math.PI / 2 + (idx * Math.PI * 2) / Math.max(1, extraRoots.length);
+    assignAngles(r, 1, a - 0.3, a + 0.3);
   });
 
-  stage.style.width = Math.max(760, maxX + PAD_X) + 'px';
-  stage.style.height = Math.max(520, maxY + PAD_Y + 24) + 'px';
+  // Compute non-overlapping radius for each concentric ring
+  const maxDepth = Math.max(0, ...Array.from(depthBuckets.keys()));
+  const ringRadii = [0];
+
+  function projectedFootprint(node, angle) {
+    const w = node.nodeW || NODE_W;
+    const h = estHeight(node);
+    return w * Math.abs(Math.sin(angle)) + h * Math.abs(Math.cos(angle));
+  }
+
+  for (let d = 1; d <= maxDepth; d++) {
+    const ringNodes = [...(depthBuckets.get(d) || [])].sort((a, b) => a.angle - b.angle);
+    const minStep = d === 1 ? RADIAL_RING_BASE : RADIAL_RING_STEP;
+    let r = ringRadii[d - 1] + minStep;
+
+    if (ringNodes.length >= 2) {
+      for (let i = 0; i < ringNodes.length; i++) {
+        const curr = ringNodes[i];
+        const next = ringNodes[(i + 1) % ringNodes.length];
+        let delta = next.angle - curr.angle;
+        if (i === ringNodes.length - 1) {
+          delta = (next.angle + Math.PI * 2) - curr.angle;
+        }
+        if (delta <= 0.02 || delta >= Math.PI * 1.98) continue;
+
+        const spanA = projectedFootprint(curr, curr.angle);
+        const spanB = projectedFootprint(next, next.angle);
+        const requiredChord = (spanA + spanB) / 2 + RADIAL_ARC_GAP;
+        const halfSin = Math.sin(Math.min(delta, Math.PI) / 2);
+        if (halfSin > 0.02) {
+          const neededR = requiredChord / (2 * halfSin);
+          if (neededR > r) r = neededR;
+        }
+      }
+    }
+    ringRadii[d] = Math.round(r);
+  }
+
+  // Convert polar (r, angle) to Cartesian and shift so all coords are positive
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  nodes.forEach((n) => {
+    const r = ringRadii[n.depth || 0] || 0;
+    const w = n.nodeW || NODE_W;
+    const h = estHeight(n);
+    const cx = n.depth === 0 ? 0 : Math.cos(n.angle) * r;
+    const cy = n.depth === 0 ? 0 : Math.sin(n.angle) * r;
+    n._rx = cx;
+    n._ry = cy;
+    minX = Math.min(minX, cx - w / 2);
+    minY = Math.min(minY, cy - h / 2);
+    maxX = Math.max(maxX, cx + w / 2);
+    maxY = Math.max(maxY, cy + h / 2);
+  });
+
+  if (!Number.isFinite(minX)) {
+    minX = -NODE_W / 2;
+    minY = -NODE_H_EST / 2;
+    maxX = NODE_W / 2;
+    maxY = NODE_H_EST / 2;
+  }
+
+  const contentW = maxX - minX;
+  const contentH = maxY - minY;
+  const stageW = Math.max(780, Math.ceil(contentW + PAD_X * 2));
+  const stageH = Math.max(580, Math.ceil(contentH + PAD_Y * 2));
+  const offsetX = (stageW - contentW) / 2 - minX;
+  const offsetY = (stageH - contentH) / 2 - minY;
+
+  nodes.forEach((n) => {
+    const w = n.nodeW || NODE_W;
+    const h = estHeight(n);
+    n.x = Math.round(offsetX + n._rx - w / 2);
+    n.y = Math.round(offsetY + n._ry - h / 2);
+  });
+
+  graphLayoutMeta = {
+    cx: Math.round(offsetX),
+    cy: Math.round(offsetY),
+    radii: ringRadii.slice(1)
+  };
+
+  stage.style.width = stageW + 'px';
+  stage.style.height = stageH + 'px';
   return nodes;
 }
 
@@ -1366,7 +1497,7 @@ function applyTransform() {
 
 function setZoom(delta) {
   const prev = zoom;
-  zoom = Math.min(1.65, Math.max(0.55, +(zoom + delta).toFixed(2)));
+  zoom = Math.min(1.65, Math.max(0.35, +(zoom + delta).toFixed(2)));
   const cw = canvasArea.clientWidth;
   panX = cw / 2 - ((cw / 2 - panX) / prev) * zoom;
   applyTransform();
@@ -1375,12 +1506,12 @@ function setZoom(delta) {
 function fitView() {
   const cw = canvasArea.clientWidth;
   const ch = canvasArea.clientHeight;
-  const stageW = parseFloat(stage.style.width) || 760;
-  const stageH = parseFloat(stage.style.height) || 520;
+  const stageW = parseFloat(stage.style.width) || 780;
+  const stageH = parseFloat(stage.style.height) || 580;
   const scale = Math.min(1, (cw - 48) / stageW, (ch - 88) / stageH);
-  zoom = Math.max(0.55, +scale.toFixed(2));
-  panX = Math.max(16, (cw - stageW * zoom) / 2);
-  panY = Math.max(20, (ch - stageH * zoom - 32) / 2);
+  zoom = Math.max(0.35, +scale.toFixed(2));
+  panX = (cw - stageW * zoom) / 2;
+  panY = (ch - stageH * zoom - 24) / 2;
   applyTransform();
 }
 
@@ -1560,7 +1691,7 @@ function mountGraph(nodes) {
         ? ' node-action-card'
         : isActionMore
           ? ' node-action-card node-action-more'
-          : '';
+          : (a.isRootCenter ? ' node-root-card' : '');
     card.className = `node-card${typeClass} status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}`;
     card.style.left = a.x + 'px';
     card.style.top = a.y + 'px';
@@ -1574,6 +1705,11 @@ function mountGraph(nodes) {
         return;
       }
       selectedAgentId = a.id;
+      if (isStep && a.actionCount > 0 && !stepExpandState.has(a.expandKey) && !a.isExpanded) {
+        lastMountedGraphSignature = null;
+        renderAll();
+        return;
+      }
       updateSelection();
       renderInspector(nodes, getSelectedWorkflow());
       if (appEl.classList.contains('insp-closed')) toggleInspector(true);
@@ -1647,7 +1783,31 @@ function mountGraph(nodes) {
     nodeEls.set(a.id, card);
   });
 
-  // 2. Measure actual node boxes and draw exact Bezier curves
+  // 2. Draw subtle concentric guide rings behind edges
+  if (graphLayoutMeta && Array.isArray(graphLayoutMeta.radii)) {
+    graphLayoutMeta.radii.forEach((r) => {
+      if (!r || r <= 0) return;
+      const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      ring.setAttribute('cx', String(graphLayoutMeta.cx));
+      ring.setAttribute('cy', String(graphLayoutMeta.cy));
+      ring.setAttribute('r', String(r));
+      ring.setAttribute('class', 'guide-ring');
+      edgesSvg.appendChild(ring);
+    });
+  }
+
+  // 3. Measure actual node boxes and draw radial Bezier curves
+  function getRectAnchor(cx, cy, w, h, tx, ty) {
+    const dx = tx - cx;
+    const dy = ty - cy;
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return { x: cx, y: cy };
+    const scale = 1 / Math.max(Math.abs(dx) / (w / 2), Math.abs(dy) / (h / 2));
+    return {
+      x: cx + dx * scale,
+      y: cy + dy * scale
+    };
+  }
+
   const map = Object.fromEntries(nodes.map(n => [n.id, n]));
   nodes.forEach((a) => {
     if (!a.parent || !map[a.parent]) return;
@@ -1655,12 +1815,39 @@ function mountGraph(nodes) {
     const pEl = nodeEls.get(p.id);
     const aEl = nodeEls.get(a.id);
 
-    const x1 = p.x + pEl.offsetWidth / 2;
-    const y1 = p.y + pEl.offsetHeight;
-    const x2 = a.x + aEl.offsetWidth / 2;
-    const y2 = a.y;
-    const midY = (y1 + y2) / 2;
-    const d = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
+    const pcx = p.x + pEl.offsetWidth / 2;
+    const pcy = p.y + pEl.offsetHeight / 2;
+    const acx = a.x + aEl.offsetWidth / 2;
+    const acy = a.y + aEl.offsetHeight / 2;
+
+    const pAnchor = getRectAnchor(pcx, pcy, pEl.offsetWidth, pEl.offsetHeight, acx, acy);
+    const aAnchor = getRectAnchor(acx, acy, aEl.offsetWidth, aEl.offsetHeight, pcx, pcy);
+    const x1 = pAnchor.x;
+    const y1 = pAnchor.y;
+    const x2 = aAnchor.x;
+    const y2 = aAnchor.y;
+
+    const dist = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const dirToChildX = (acx - pcx) / (Math.hypot(acx - pcx, acy - pcy) || 1);
+    const dirToChildY = (acy - pcy) / (Math.hypot(acx - pcx, acy - pcy) || 1);
+
+    let outX = dirToChildX;
+    let outY = dirToChildY;
+    if (p.depth > 0) {
+      const rp = Math.hypot(pcx - graphLayoutMeta.cx, pcy - graphLayoutMeta.cy) || 1;
+      outX = (pcx - graphLayoutMeta.cx) / rp;
+      outY = (pcy - graphLayoutMeta.cy) / rp;
+    }
+    const ra = Math.hypot(acx - graphLayoutMeta.cx, acy - graphLayoutMeta.cy) || 1;
+    const inX = (acx - graphLayoutMeta.cx) / ra;
+    const inY = (acy - graphLayoutMeta.cy) / ra;
+
+    const ctrlLen = Math.min(110, dist * 0.42);
+    const c1x = (x1 + outX * ctrlLen).toFixed(1);
+    const c1y = (y1 + outY * ctrlLen).toFixed(1);
+    const c2x = (x2 - inX * ctrlLen).toFixed(1);
+    const c2y = (y2 - inY * ctrlLen).toFixed(1);
+    const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 
     const color = a.status === 'done'
       ? '#32d74b'
