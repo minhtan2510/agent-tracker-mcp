@@ -14,7 +14,7 @@ from typing import Any
 
 DEFAULT_REPO_URL = "git+https://github.com/minhtan2510/gemini-agent-tracker"
 SERVER_KEY = "agent-tracker"
-UI_COMMAND_NAME = "gemini-tracker-dashboard"
+UI_COMMAND_NAME = "agent-tracker-dashboard"
 
 _LAUNCHER_PY = '''#!/usr/bin/env python3
 """Open the Agent Tracker Web Dashboard in the default browser."""
@@ -22,7 +22,7 @@ _LAUNCHER_PY = '''#!/usr/bin/env python3
 import os
 import webbrowser
 
-host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or "tracker.localhost"
+host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or "agent-tracker.localhost"
 raw_port = os.environ.get("AGENT_TRACKER_PORT", "8765").strip()
 try:
     port = int(raw_port)
@@ -144,10 +144,10 @@ def install_ui_launcher(
     *,
     dry_run: bool = False,
 ) -> Path:
-    """Install a global `gemini-tracker-dashboard` launcher into bin_dir (~/.local/bin).
+    """Install a global `agent-tracker-dashboard` launcher into bin_dir (~/.local/bin).
 
-    On Windows, writes `gemini-tracker-dashboard.cmd` alongside `gemini-tracker-dashboard.py`.
-    On POSIX (Linux/macOS), writes an executable `gemini-tracker-dashboard` script.
+    On Windows, writes `agent-tracker-dashboard.cmd` alongside `agent-tracker-dashboard.py`.
+    On POSIX (Linux/macOS), writes an executable `agent-tracker-dashboard` script.
     """
     target_dir = (bin_dir or default_bin_dir()).expanduser()
     is_windows = platform.system() == "Windows"
@@ -215,7 +215,7 @@ def _prompt_targets(clients: list[tuple[str, Path, bool]]) -> list[tuple[str, Pa
 
 def _dashboard_url() -> tuple[str, str]:
     """Return (friendly_url, fallback_url) based on environment configuration."""
-    host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or "tracker.localhost"
+    host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or "agent-tracker.localhost"
     raw_port = os.environ.get("AGENT_TRACKER_PORT", "8765").strip()
     try:
         port = int(raw_port)

@@ -17,7 +17,7 @@ from typing import Any
 from agent_tracker_mcp.state import WorkflowStore
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_DISPLAY_HOST = "tracker.localhost"
+DEFAULT_DISPLAY_HOST = "agent-tracker.localhost"
 DEFAULT_PORT = 8765
 DEFAULT_SSE_HEARTBEAT = 15.0
 

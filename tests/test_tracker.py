@@ -495,9 +495,9 @@ class InstallerTests(unittest.TestCase):
             bin_dir = Path(tmpdir) / "bin"
             launcher = install_ui_launcher(bin_dir)
             self.assertTrue(launcher.exists())
-            self.assertTrue(launcher.name.startswith("gemini-tracker-dashboard"))
+            self.assertTrue(launcher.name.startswith("agent-tracker-dashboard"))
             content = launcher.read_text(encoding="utf-8")
-            self.assertIn("tracker.localhost", content)
+            self.assertIn("agent-tracker.localhost", content)
             self.assertTrue(launcher.stat().st_mode & 0o111)
 
     def test_main_prints_dashboard_access_info(self) -> None:
@@ -512,8 +512,8 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             output = buf.getvalue()
             self.assertIn("Next steps:", output)
-            self.assertIn("gemini-tracker-dashboard", output)
-            self.assertIn("http://tracker.localhost:8765", output)
+            self.assertIn("agent-tracker-dashboard", output)
+            self.assertIn("http://agent-tracker.localhost:8765", output)
             self.assertIn("http://127.0.0.1:8765", output)
 
 

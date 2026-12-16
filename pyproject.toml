@@ -33,7 +33,7 @@ dependencies = [
 
 [project.scripts]
 agent-tracker-mcp = "agent_tracker_mcp:main"
-gemini-tracker-dashboard = "agent_tracker_mcp:open_ui"
+agent-tracker-dashboard = "agent_tracker_mcp:open_ui"
 agent-tracker-install = "agent_tracker_mcp.installer:main"
 
 [tool.hatch.build.targets.wheel]

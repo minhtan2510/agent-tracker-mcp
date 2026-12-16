@@ -9,7 +9,7 @@ Real-time Node Graph and workflow progress dashboard MCP server for coding agent
 - **Granular File & Research Activity**: Tracks which agent is reading, editing, writing, searching, researching, or deleting files in real time via `update_step` and `report_file_activity`, with automatic step association and deduplication.
 - **Token- & Performance-Optimized**: Compact tool schemas/responses, auto-completion of prior running steps when advancing, compact state slicing, and zero-deepcopy SSE broadcasting (skipped automatically when no browser tabs are connected).
 - **Multi-Session Hub/Client Runtime**: The first MCP process binds the HTTP/SSE server as the **Hub**; additional concurrent agent sessions automatically run in **Client** mode and forward RPCs to the same dashboard.
-- **Zero-Config Installer**: `agent-tracker-install` detects Antigravity, Cursor, and Claude Desktop configs, creates a `.bak` backup before merging, and installs a global `gemini-tracker-dashboard` command.
+- **Zero-Config Installer**: `agent-tracker-install` detects Antigravity, Cursor, and Claude Desktop configs, creates a `.bak` backup before merging, and installs a global `agent-tracker-dashboard` command.
 
 ## Prerequisites
 
@@ -20,7 +20,7 @@ Real-time Node Graph and workflow progress dashboard MCP server for coding agent
 
 ### 1. Auto-install into your MCP client
 
-Run the installer directly from GitHub with `uvx` to detect Antigravity, Cursor, or Claude Desktop configurations, append the `agent-tracker` entry, and install `gemini-tracker-dashboard` into `~/.local/bin`:
+Run the installer directly from GitHub with `uvx` to detect Antigravity, Cursor, or Claude Desktop configurations, append the `agent-tracker` entry, and install `agent-tracker-dashboard` into `~/.local/bin`:
 
 ```bash
 uvx --from git+https://github.com/minhtan2510/gemini-agent-tracker agent-tracker-install
@@ -70,15 +70,15 @@ uv run agent-tracker-install --local
 
 Once an agent initializes a workflow, open the dashboard in your browser:
 
-- **URL**: `http://tracker.localhost:8765` (fallback: `http://127.0.0.1:8765`)
+- **URL**: `http://agent-tracker.localhost:8765` (fallback: `http://127.0.0.1:8765`)
 - **CLI (from any directory)**:
 
 ```bash
-gemini-tracker-dashboard
+agent-tracker-dashboard
 ```
 
 > [!NOTE]
-> Make sure `~/.local/bin` is in your `PATH` to invoke `gemini-tracker-dashboard` from anywhere, or run `uv run gemini-tracker-dashboard` from the repository directory.
+> Make sure `~/.local/bin` is in your `PATH` to invoke `agent-tracker-dashboard` from anywhere, or run `uv run agent-tracker-dashboard` from the repository directory.
 
 ## Architecture
 
@@ -87,7 +87,7 @@ flowchart LR
     A["MCP Session 1 (Hub)"] -->|stdio JSON-RPC| B["TrackerRuntime Hub"]
     C["MCP Session N (Client)"] -->|POST /api/rpc| B
     B --> D[("WorkflowStore")]
-    B -->|"GET /events (SSE)"| E["Web Dashboard (tracker.localhost:8765)"]
+    B -->|"GET /events (SSE)"| E["Web Dashboard (agent-tracker.localhost:8765)"]
     B -->|"GET / & /api/state"| E
 ```
 
@@ -127,13 +127,13 @@ Customize runtime behavior via environment variables in your MCP server `env` bl
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `AGENT_TRACKER_HOST` | `127.0.0.1` | Bind address for the Hub HTTP/SSE server |
-| `AGENT_TRACKER_DISPLAY_HOST` | `tracker.localhost` | Hostname displayed in tool output and opened by `gemini-tracker-dashboard` |
+| `AGENT_TRACKER_DISPLAY_HOST` | `agent-tracker.localhost` | Hostname displayed in tool output and opened by `agent-tracker-dashboard` |
 | `AGENT_TRACKER_PORT` | `8765` | Port for the Hub HTTP/SSE server |
 | `AGENT_TRACKER_SSE_HEARTBEAT` | `15.0` | SSE keep-alive ping interval in seconds (minimum `1.0`) |
 | `AGENT_TRACKER_OPEN_BROWSER` | *(unset)* | Set to `1`, `true`, or `yes` to auto-open the dashboard on Hub start |
 
 > [!IMPORTANT]
-> If you change `AGENT_TRACKER_PORT` or `AGENT_TRACKER_DISPLAY_HOST`, export the same variables in your shell so `gemini-tracker-dashboard` opens the matching URL.
+> If you change `AGENT_TRACKER_PORT` or `AGENT_TRACKER_DISPLAY_HOST`, export the same variables in your shell so `agent-tracker-dashboard` opens the matching URL.
 
 ## Testing
 
