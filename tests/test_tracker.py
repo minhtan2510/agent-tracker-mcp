@@ -171,6 +171,10 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertIn("selectNodeById", html)
         self.assertIn("conv-group", html)
         self.assertIn("convOpenState", html)
+        self.assertIn("node-action-card", html)
+        self.assertIn("stepExpandState", html)
+        self.assertIn("act-research", html)
+        self.assertIn("step-toggle-btn", html)
 
     def test_conversation_grouping_metadata_and_runtime_fallback(self) -> None:
         store = WorkflowStore()
@@ -200,6 +204,10 @@ class WorkflowStoreTests(unittest.TestCase):
         wf_id, _ = store.init_workflow("Auto Advance", ["Step 1", "Step 2", "Step 3"], "MainAgent")
 
         store.update_step(wf_id, 1, "running", "Working on 1", agent_name="WorkerA")
+        act_auto = store.report_file_activity(wf_id, "WorkerA", "research", "OAuth2 PKCE", "Checking spec")
+        self.assertEqual(act_auto["step_id"], 1)
+        act_explicit = store.report_file_activity(wf_id, "WorkerA", "read", "spec.md", step_index=3)
+        self.assertEqual(act_explicit["step_id"], 3)
         time.sleep(0.01)
         # Advancing to step 2 running must auto-complete step 1 and mark WorkerA done.
         store.update_step(wf_id, 2, "running", "Working on 2", agent_name="WorkerB")
@@ -235,28 +243,56 @@ class WorkflowStoreTests(unittest.TestCase):
         prev_runtime = mcp_mod.runtime
         prev_started = mcp_mod._runtime_started
         prev_wf_id = mcp_mod._current_workflow_id
+        prev_announced = mcp_mod._url_announced
         test_rt = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
         try:
             self.assertTrue(test_rt.start())
             mcp_mod.runtime = test_rt
             mcp_mod._runtime_started = True
             mcp_mod._current_workflow_id = None
+            mcp_mod._url_announced = False
 
             init_out = mcp_mod.init_workflow("Compact WF", ["S1", "S2"])
             self.assertTrue(init_out.startswith("ok wf-"))
-            self.assertEqual(mcp_mod.update_step(1, "running"), "ok")
-            self.assertEqual(mcp_mod.report_file_activity("MainAgent", "read", "a.py"), "ok")
-            self.assertEqual(mcp_mod.add_step("S3"), "ok #3")
-            self.assertEqual(mcp_mod.log_event("note"), "ok")
+            self.assertIn("http://", init_out)
+            second_init_out = mcp_mod.init_workflow("Second WF", ["S1"])
+            self.assertTrue(second_init_out.startswith("ok wf-"))
+            self.assertNotIn("http://", second_init_out)
 
-            state_out = mcp_mod.get_workflow_state(max_logs=2, max_activities=1)
+            # Switch back to first workflow to verify step updates & stripped timestamps.
+            first_wf_id = init_out.split()[1]
+            self.assertEqual(mcp_mod.update_step(1, "running", workflow_id=first_wf_id), "ok")
+            self.assertEqual(
+                mcp_mod.report_file_activity("MainAgent", "read", "a.py", workflow_id=first_wf_id),
+                "ok",
+            )
+            self.assertEqual(mcp_mod.add_step("S3", workflow_id=first_wf_id), "ok #3")
+            self.assertEqual(mcp_mod.log_event("note", workflow_id=first_wf_id), "ok")
+
+            state_out = mcp_mod.get_workflow_state(workflow_id=first_wf_id, max_logs=2, max_activities=1)
             self.assertNotIn("\n", state_out)
             self.assertIn('"task_title":"Compact WF"', state_out)
-            self.assertTrue(mcp_mod.finish_workflow("done", "all set").startswith("ok done "))
+            self.assertNotIn('"started_ts"', state_out)
+            self.assertNotIn('"finished_ts"', state_out)
+            self.assertTrue(mcp_mod.finish_workflow("done", "all set", workflow_id=first_wf_id).startswith("ok done "))
+
+            # Broadcast must skip snapshot serialization when no SSE clients are connected.
+            called = False
+            orig_snapshot_json = test_rt.store.get_snapshot_json
+
+            def spy_snapshot_json() -> str:
+                nonlocal called
+                called = True
+                return orig_snapshot_json()
+
+            test_rt.store.get_snapshot_json = spy_snapshot_json  # type: ignore[method-assign]
+            test_rt.broadcast_state()
+            self.assertFalse(called)
         finally:
             mcp_mod.runtime = prev_runtime
             mcp_mod._runtime_started = prev_started
             mcp_mod._current_workflow_id = prev_wf_id
+            mcp_mod._url_announced = prev_announced
             test_rt.shutdown()
 
 

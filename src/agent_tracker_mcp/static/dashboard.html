@@ -550,6 +550,58 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
   }
+  .node-card.node-action-card {
+    width: 214px;
+    min-height: 82px;
+    padding: 10px 12px;
+    gap: 6px;
+    border-radius: 12px;
+  }
+  .node-card.node-action-card .node-name {
+    font-size: 13px;
+  }
+  .node-card.node-action-card .node-step {
+    font-size: 11.5px;
+    color: var(--label-3);
+  }
+  .node-card.node-action-more {
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    border-style: dashed;
+    min-height: 64px;
+  }
+  .step-role-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .step-toggle-btn {
+    border: 1px solid var(--separator-strong);
+    background: var(--bg-cell);
+    color: var(--label-2);
+    border-radius: 5px;
+    padding: 1px 6px;
+    font-size: 10.5px;
+    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .step-toggle-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--label);
+  }
+  .action-count-pill {
+    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 10px;
+    color: var(--label-3);
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 4px;
+    padding: 1px 5px;
+    flex-shrink: 0;
+  }
   .step-num-badge {
     font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-size: 12px;
@@ -621,6 +673,7 @@
   .act-edit { background: var(--amber-tint); color: var(--amber); }
   .act-write { background: var(--green-tint); color: var(--green); }
   .act-search { background: var(--purple-tint); color: var(--purple); }
+  .act-research { background: rgba(175, 82, 222, 0.18); color: #bf5af2; }
   .act-delete { background: var(--red-tint); color: var(--red); }
   .act-idle { background: rgba(255, 255, 255, 0.07); color: var(--label-3); }
 
@@ -846,15 +899,22 @@ const ICONS = {
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>',
-  alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg>'
+  alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg>',
+  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>'
 };
 
 const NODE_W = 256;
+const ACTION_W = 214;
+const MAX_ACTION_CARDS_PER_STEP = 5;
 const NODE_H_EST = 132;
 const H_GAP = 48;
 const V_GAP = 72;
 const PAD_X = 64;
 const PAD_Y = 48;
+
+const stepExpandState = new Map();
 
 let currentSnapshot = { active_workflow_id: null, workflows: [] };
 let selectedWorkflowId = null;
@@ -1067,10 +1127,61 @@ function buildAgentGraph(wf) {
     node.files.reverse();
   });
 
+  // Group deduplicated file/research activities per step
+  const rawSteps = wf.steps || [];
+  const stepById = new Map(rawSteps.map(s => [s.id, s]));
+  const stepActivitiesMap = new Map();
+  let latestActiveStepId = null;
+
+  (wf.file_activities || []).forEach((act) => {
+    let targetStepId = act.step_id;
+    if (!targetStepId || !stepById.has(targetStepId)) {
+      const ownerName = act.agent || defaultAgent;
+      const runningOwned = rawSteps.find(s => s.status === 'running' && s.agent === ownerName);
+      const anyRunning = rawSteps.find(s => s.status === 'running');
+      const lastOwned = [...rawSteps].reverse().find(s => s.agent === ownerName);
+      const chosen = runningOwned || anyRunning || lastOwned || rawSteps[0];
+      targetStepId = chosen ? chosen.id : null;
+    }
+    if (!targetStepId) return;
+    latestActiveStepId = targetStepId;
+
+    if (!stepActivitiesMap.has(targetStepId)) {
+      stepActivitiesMap.set(targetStepId, new Map());
+    }
+    const dedupMap = stepActivitiesMap.get(targetStepId);
+    const actType = (act.action || 'read').toLowerCase();
+    const dedupKey = `${actType}::${act.file_path}`;
+    if (dedupMap.has(dedupKey)) {
+      const existing = dedupMap.get(dedupKey);
+      existing.count += 1;
+      existing.ts = act.ts || existing.ts;
+      if (act.detail) existing.detail = act.detail;
+      dedupMap.delete(dedupKey);
+      dedupMap.set(dedupKey, existing);
+    } else {
+      dedupMap.set(dedupKey, {
+        id: act.id || `${targetStepId}-${dedupMap.size + 1}`,
+        stepId: targetStepId,
+        agent: act.agent || defaultAgent,
+        action: actType,
+        file_path: act.file_path,
+        detail: act.detail || '',
+        ts: act.ts || '',
+        count: 1
+      });
+    }
+  });
+
+  const stepsWithActivitiesCount = Array.from(stepActivitiesMap.keys()).length;
+
   // Create step nodes branching from their owning agent
   const stepNodes = [];
   const stepMap = new Map();
-  (wf.steps || []).forEach((s) => {
+  const actionNodes = [];
+  const actionMap = new Map();
+
+  rawSteps.forEach((s) => {
     const owner = s.agent || defaultAgent;
     const ownerNode = map.get(owner);
     const dur = formatDuration(computeLiveDuration(s));
@@ -1085,14 +1196,30 @@ function buildAgentGraph(wf) {
           ? 'Bước gặp lỗi'
           : 'Đang chờ thực hiện...';
     const ownerFiles = ownerNode ? ownerNode.files : [];
+    const dedupList = stepActivitiesMap.has(s.id)
+      ? Array.from(stepActivitiesMap.get(s.id).values()).reverse()
+      : [];
     const matchingFiles = stepFile
       ? ownerFiles.filter(f => f.file_path === stepFile)
       : [];
+    const stepFiles = dedupList.length ? dedupList : (matchingFiles.length ? matchingFiles : ownerFiles);
+
+    const expandKey = `${wf.id}::step-${s.id}`;
+    const isExpanded = dedupList.length > 0 && (
+      stepExpandState.has(expandKey)
+        ? stepExpandState.get(expandKey)
+        : (s.status === 'running' || s.id === latestActiveStepId || stepsWithActivitiesCount <= 2)
+    );
+
     const stepNode = {
       id: `step-${s.id}`,
       nodeType: 'step',
+      nodeW: NODE_W,
       ownerAgent: owner,
       stepData: s,
+      expandKey,
+      actionCount: dedupList.length,
+      isExpanded,
       name: s.title,
       role: `Step ${s.id}${dur && dur !== '—' ? ' · ' + dur : ''}`,
       parent: owner,
@@ -1102,20 +1229,71 @@ function buildAgentGraph(wf) {
       activeFile: stepFile,
       activeAction: stepAction,
       steps: [s],
-      files: matchingFiles.length ? matchingFiles : ownerFiles,
+      files: stepFiles,
       logs: ownerNode ? ownerNode.logs : []
     };
     stepNodes.push(stepNode);
     stepMap.set(stepNode.id, stepNode);
+
+    if (isExpanded && dedupList.length) {
+      const visibleActs = dedupList.slice(0, MAX_ACTION_CARDS_PER_STEP);
+      visibleActs.forEach((actItem, idx) => {
+        const isLiveLatest = s.status === 'running' && idx === 0;
+        const actStatus = isLiveLatest
+          ? 'running'
+          : (s.status === 'error' && idx === 0 ? 'error' : 'done');
+        const actNodeId = `act-${s.id}-${idx}-${actItem.id}`;
+        const actNode = {
+          id: actNodeId,
+          nodeType: 'action',
+          nodeW: ACTION_W,
+          parent: stepNode.id,
+          parentStepId: stepNode.id,
+          ownerAgent: actItem.agent || owner,
+          status: actStatus,
+          actionType: actItem.action,
+          filePath: actItem.file_path,
+          name: basename(actItem.file_path),
+          detail: actItem.detail || '',
+          ts: actItem.ts || '',
+          count: actItem.count || 1,
+          steps: [s],
+          files: [actItem],
+          logs: ownerNode ? ownerNode.logs : []
+        };
+        actionNodes.push(actNode);
+        actionMap.set(actNode.id, actNode);
+      });
+
+      if (dedupList.length > MAX_ACTION_CARDS_PER_STEP) {
+        const hiddenCount = dedupList.length - MAX_ACTION_CARDS_PER_STEP;
+        const moreNode = {
+          id: `act-more-${s.id}`,
+          nodeType: 'action-more',
+          nodeW: ACTION_W,
+          parent: stepNode.id,
+          parentStepId: stepNode.id,
+          ownerAgent: owner,
+          status: 'pending',
+          name: `+${hiddenCount} hoạt động khác`,
+          detail: 'Nhấn để xem toàn bộ trong Inspector',
+          steps: [s],
+          files: stepFiles,
+          logs: ownerNode ? ownerNode.logs : []
+        };
+        actionNodes.push(moreNode);
+        actionMap.set(moreNode.id, moreNode);
+      }
+    }
   });
 
   // Hierarchical tree auto-layout
-  const nodes = [...Array.from(map.values()), ...stepNodes];
+  const nodes = [...Array.from(map.values()), ...stepNodes, ...actionNodes];
   const childrenMap = new Map();
   nodes.forEach(n => childrenMap.set(n.id, []));
   const roots = [];
   nodes.forEach((n) => {
-    if (n.parent && (map.has(n.parent) || stepMap.has(n.parent)) && n.parent !== n.id) {
+    if (n.parent && (map.has(n.parent) || stepMap.has(n.parent) || actionMap.has(n.parent)) && n.parent !== n.id) {
       childrenMap.get(n.parent).push(n);
     } else {
       roots.push(n);
@@ -1126,15 +1304,17 @@ function buildAgentGraph(wf) {
   const visitedWidth = new Set();
   function calcSubtreeWidth(id) {
     if (widthCache.has(id)) return widthCache.get(id);
-    if (visitedWidth.has(id)) return NODE_W;
+    const selfNode = map.get(id) || stepMap.get(id) || actionMap.get(id);
+    const selfW = (selfNode && selfNode.nodeW) ? selfNode.nodeW : NODE_W;
+    if (visitedWidth.has(id)) return selfW;
     visitedWidth.add(id);
     const kids = childrenMap.get(id) || [];
     if (!kids.length) {
-      widthCache.set(id, NODE_W);
-      return NODE_W;
+      widthCache.set(id, selfW);
+      return selfW;
     }
     const kidsTotal = kids.reduce((acc, k) => acc + calcSubtreeWidth(k.id), 0) + H_GAP * (kids.length - 1);
-    const w = Math.max(NODE_W, kidsTotal);
+    const w = Math.max(selfW, kidsTotal);
     widthCache.set(id, w);
     return w;
   }
@@ -1145,10 +1325,11 @@ function buildAgentGraph(wf) {
   function assignPos(node, leftX, depth) {
     if (visitedPos.has(node.id)) return;
     visitedPos.add(node.id);
+    const selfW = node.nodeW || NODE_W;
     const subW = calcSubtreeWidth(node.id);
-    node.x = Math.round(leftX + (subW - NODE_W) / 2);
+    node.x = Math.round(leftX + (subW - selfW) / 2);
     node.y = Math.round(PAD_Y + depth * (NODE_H_EST + V_GAP));
-    maxX = Math.max(maxX, node.x + NODE_W);
+    maxX = Math.max(maxX, node.x + selfW);
     maxY = Math.max(maxY, node.y + NODE_H_EST);
 
     const kids = childrenMap.get(node.id) || [];
@@ -1367,8 +1548,17 @@ function mountGraph(nodes) {
   // 1. Mount HTML node cards first so DOM measurements are exact
   nodes.forEach((a) => {
     const isStep = a.nodeType === 'step';
+    const isAction = a.nodeType === 'action';
+    const isActionMore = a.nodeType === 'action-more';
     const card = document.createElement('div');
-    card.className = `node-card${isStep ? ' node-step-card' : ''} status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}`;
+    const typeClass = isStep
+      ? ' node-step-card'
+      : isAction
+        ? ' node-action-card'
+        : isActionMore
+          ? ' node-action-card node-action-more'
+          : '';
+    card.className = `node-card${typeClass} status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}`;
     card.style.left = a.x + 'px';
     card.style.top = a.y + 'px';
     card.setAttribute('role', 'button');
@@ -1376,6 +1566,10 @@ function mountGraph(nodes) {
     card.setAttribute('aria-selected', a.id === selectedAgentId ? 'true' : 'false');
 
     const select = () => {
+      if (isActionMore) {
+        selectNodeById(a.parentStepId);
+        return;
+      }
       selectedAgentId = a.id;
       updateSelection();
       renderInspector(nodes, getSelectedWorkflow());
@@ -1384,31 +1578,67 @@ function mountGraph(nodes) {
     card.onclick = select;
     card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } };
 
-    const actionClass = a.activeAction ? `act-${a.activeAction}` : 'act-idle';
-    const actionText = a.activeAction ? a.activeAction : 'IDLE';
-    const fileText = a.activeFile ? basename(a.activeFile) : 'Chưa truy cập file';
-    const fileClass = a.activeFile ? 'file-name mono' : 'file-name muted';
-    const iconMarkup = isStep
-      ? `<div class="node-icon step-num-badge">${escapeHtml(a.stepData.id)}</div>`
-      : `<div class="node-icon">${ICONS[a.icon] || ICONS.layers}</div>`;
-
-    card.innerHTML = `
-      <div class="node-head">
-        ${iconMarkup}
-        <div class="node-title-wrap">
-          <div class="node-title-row">
-            <div class="node-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
-            <div class="status-dot"></div>
-          </div>
-          <div class="node-role">${escapeHtml(a.role)}</div>
+    if (isActionMore) {
+      card.innerHTML = `
+        <div class="node-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
+        <div class="node-step">${escapeHtml(a.detail)}</div>
+      `;
+    } else if (isAction) {
+      const countBadge = a.count > 1 ? `<span class="action-count-pill">×${a.count}</span>` : '';
+      const subDetail = a.detail || a.filePath;
+      card.innerHTML = `
+        <div class="node-title-row">
+          <span class="act-badge act-${escapeHtml(a.actionType)}">${escapeHtml(a.actionType)}</span>
+          ${countBadge}
+          <div class="status-dot"></div>
         </div>
-      </div>
-      <div class="node-step" title="${escapeHtml(a.stepTitle)}">${escapeHtml(a.stepTitle)}</div>
-      <div class="node-file" title="${escapeHtml(a.activeFile || '')}">
-        <span class="act-badge ${actionClass}">${escapeHtml(actionText)}</span>
-        <span class="${fileClass}">${escapeHtml(fileText)}</span>
-      </div>
-    `;
+        <div class="node-name mono" title="${escapeHtml(a.filePath)}">${escapeHtml(a.name)}</div>
+        <div class="node-step" title="${escapeHtml(subDetail)}">${escapeHtml(subDetail)}</div>
+      `;
+    } else {
+      const actionClass = a.activeAction ? `act-${a.activeAction}` : 'act-idle';
+      const actionText = a.activeAction ? a.activeAction : 'IDLE';
+      const fileText = a.activeFile ? basename(a.activeFile) : 'Chưa truy cập file';
+      const fileClass = a.activeFile ? 'file-name mono' : 'file-name muted';
+      const iconMarkup = isStep
+        ? `<div class="node-icon step-num-badge">${escapeHtml(a.stepData.id)}</div>`
+        : `<div class="node-icon">${ICONS[a.icon] || ICONS.layers}</div>`;
+      const toggleBtnMarkup = (isStep && a.actionCount > 0)
+        ? `<button type="button" class="step-toggle-btn" title="${a.isExpanded ? 'Thu gọn hoạt động' : 'Mở rộng hoạt động'}">${a.isExpanded ? '▾' : '▸'} ${a.actionCount}</button>`
+        : '';
+
+      card.innerHTML = `
+        <div class="node-head">
+          ${iconMarkup}
+          <div class="node-title-wrap">
+            <div class="node-title-row">
+              <div class="node-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
+              <div class="status-dot"></div>
+            </div>
+            <div class="step-role-row">
+              <div class="node-role">${escapeHtml(a.role)}</div>
+              ${toggleBtnMarkup}
+            </div>
+          </div>
+        </div>
+        <div class="node-step" title="${escapeHtml(a.stepTitle)}">${escapeHtml(a.stepTitle)}</div>
+        <div class="node-file" title="${escapeHtml(a.activeFile || '')}">
+          <span class="act-badge ${actionClass}">${escapeHtml(actionText)}</span>
+          <span class="${fileClass}">${escapeHtml(fileText)}</span>
+        </div>
+      `;
+
+      if (isStep && a.actionCount > 0) {
+        const tBtn = card.querySelector('.step-toggle-btn');
+        if (tBtn) {
+          tBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            stepExpandState.set(a.expandKey, !a.isExpanded);
+            renderAll();
+          };
+        }
+      }
+    }
     stage.appendChild(card);
     nodeEls.set(a.id, card);
   });
@@ -1495,7 +1725,12 @@ function renderInspector(nodes, wf) {
 
   const a = nodes.find(x => x.id === selectedAgentId) || nodes[0];
   const isStep = a.nodeType === 'step';
-  inspNameEl.textContent = isStep ? `Step ${a.stepData.id}: ${a.name}` : a.name;
+  const isAction = a.nodeType === 'action';
+  inspNameEl.textContent = isStep
+    ? `Step ${a.stepData.id}: ${a.name}`
+    : isAction
+      ? `${a.actionType.toUpperCase()}: ${a.name}`
+      : a.name;
   inspStatusEl.textContent = statusLabel(a.status);
   inspStatusEl.style.background = a.status === 'done'
     ? 'var(--green-tint)'
@@ -1514,8 +1749,42 @@ function renderInspector(nodes, wf) {
 
   const visibleLogs = logScope === 'all' ? (wf.logs || []) : a.logs;
 
-  const firstSectionHtml = isStep
+  const firstSectionHtml = isAction
     ? `
+      <div>
+        <div class="insp-block-head">
+          <div class="insp-block-title">Chi tiết hoạt động</div>
+        </div>
+        <div class="grouped-list">
+          <div class="insp-step-meta">
+            <div class="insp-meta-row">
+              <span class="insp-meta-key">Bước cha</span>
+              <button type="button" class="insp-link-btn" onclick="selectNodeById('${escapeHtml(a.parentStepId)}')">Step ${escapeHtml(a.steps[0].id)}</button>
+            </div>
+            <div class="insp-meta-row">
+              <span class="insp-meta-key">Agent thực thi</span>
+              <button type="button" class="insp-link-btn" onclick="selectNodeById('${escapeHtml(a.ownerAgent)}')">${escapeHtml(a.ownerAgent)}</button>
+            </div>
+            <div class="insp-meta-row">
+              <span class="insp-meta-key">Loại thao tác</span>
+              <span class="act-badge act-${escapeHtml(a.actionType)}">${escapeHtml(a.actionType)}</span>
+            </div>
+            <div class="insp-meta-row">
+              <span class="insp-meta-key">Thời gian</span>
+              <span class="mono">${escapeHtml(a.ts || '—')}</span>
+            </div>
+            ${a.count > 1 ? `
+            <div class="insp-meta-row">
+              <span class="insp-meta-key">Số lần ghi nhận</span>
+              <span class="mono">×${a.count}</span>
+            </div>` : ''}
+            <div class="insp-step-detail mono">${escapeHtml(a.filePath)}${a.detail ? `\n\n${a.detail}` : ''}</div>
+          </div>
+        </div>
+      </div>
+    `
+    : isStep
+      ? `
       <div>
         <div class="insp-block-head">
           <div class="insp-block-title">Chi tiết bước thực hiện</div>

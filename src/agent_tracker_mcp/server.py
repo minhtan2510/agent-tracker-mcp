@@ -113,10 +113,12 @@ class TrackerRuntime:
         return b"<html><body><h1>Dashboard template missing.</h1></body></html>"
 
     def broadcast_state(self) -> None:
-        """Push the latest workflow snapshot to all connected SSE clients."""
-        payload = json.dumps(self.store.get_snapshot(), ensure_ascii=False)
+        """Push the latest workflow snapshot to connected SSE clients (skip if none)."""
         with self._clients_lock:
+            if not self._sse_clients:
+                return
             clients = list(self._sse_clients)
+        payload = self.store.get_snapshot_json()
         for client_q in clients:
             try:
                 client_q.put_nowait(payload)
@@ -152,6 +154,7 @@ class TrackerRuntime:
                 file_action=params.get("file_action", ""),
             )
         elif action == "report_file_activity":
+            step_idx = params.get("step_index")
             result = self.store.report_file_activity(
                 workflow_id=params.get("workflow_id"),
                 agent_name=params.get("agent_name", ""),
@@ -159,6 +162,7 @@ class TrackerRuntime:
                 file_path=params["file_path"],
                 detail=params.get("detail", ""),
                 parent_agent=params.get("parent_agent", ""),
+                step_index=int(step_idx) if step_idx is not None else None,
             )
         elif action == "add_step":
             after_step = params.get("after_step")
@@ -186,6 +190,7 @@ class TrackerRuntime:
                 workflow_id=params.get("workflow_id"),
                 max_logs=params.get("max_logs"),
                 max_activities=params.get("max_activities"),
+                strip_internal_ts=bool(params.get("strip_internal_ts", False)),
             )
         elif action == "get_snapshot":
             result = self.store.get_snapshot()
@@ -227,7 +232,13 @@ class TrackerRuntime:
                     self.end_headers()
                     self.wfile.write(body)
                 elif path == "/api/state":
-                    self._send_json(200, runtime.store.get_snapshot())
+                    body = runtime.store.get_snapshot_json().encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(body)
                 elif path == "/events":
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
@@ -239,7 +250,7 @@ class TrackerRuntime:
                     with runtime._clients_lock:
                         runtime._sse_clients.append(client_q)
                     try:
-                        initial = json.dumps(runtime.store.get_snapshot(), ensure_ascii=False)
+                        initial = runtime.store.get_snapshot_json()
                         self.wfile.write(f"data: {initial}\n\n".encode("utf-8"))
                         self.wfile.flush()
 

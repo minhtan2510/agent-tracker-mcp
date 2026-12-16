@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import threading
 import time
 import uuid
@@ -16,7 +17,7 @@ MAX_FILE_ACTIVITIES_PER_WORKFLOW = 300
 VALID_STEP_STATUSES = ("pending", "running", "done", "error", "skipped")
 VALID_LOG_LEVELS = ("info", "success", "warn", "error")
 VALID_WORKFLOW_STATUSES = ("running", "done", "error")
-VALID_FILE_ACTIONS = ("read", "edit", "write", "search", "delete")
+VALID_FILE_ACTIONS = ("read", "edit", "write", "search", "research", "delete")
 
 _TERMINAL_STEP_STATUSES = {"done", "error", "skipped"}
 
@@ -96,6 +97,26 @@ class WorkflowStore:
 
         return agents[name]
 
+    def _resolve_activity_step_id_unlocked(
+        self,
+        workflow: dict[str, Any],
+        agent_name: str,
+        step_id: int | None = None,
+    ) -> int | None:
+        """Resolve an explicit step_id or infer the currently running step for an activity."""
+        steps = workflow.get("steps", [])
+        if step_id is not None:
+            if 1 <= step_id <= len(steps):
+                return step_id
+            raise IndexError(f"step_index {step_id} is out of range (1..{len(steps)}).")
+        for step in steps:
+            if step["status"] == "running" and step["agent"] == agent_name:
+                return step["id"]
+        for step in steps:
+            if step["status"] == "running":
+                return step["id"]
+        return None
+
     def _append_file_activity_unlocked(
         self,
         workflow: dict[str, Any],
@@ -105,6 +126,7 @@ class WorkflowStore:
         detail: str = "",
         parent_agent: str = "",
         ts: str | None = None,
+        step_id: int | None = None,
     ) -> dict[str, Any]:
         """Record a file activity event and update the agent's active file state."""
         ts_str = ts or _now_str()
@@ -115,11 +137,17 @@ class WorkflowStore:
             parent_agent=parent_agent,
             ts=ts_str,
         )
+        resolved_step_id = self._resolve_activity_step_id_unlocked(
+            workflow,
+            agent_rec["name"],
+            step_id=step_id,
+        )
         entry = {
             "id": f"act-{uuid.uuid4().hex[:8]}",
             "ts": ts_str,
             "agent": agent_rec["name"],
             "parent_agent": agent_rec["parent"] or "",
+            "step_id": resolved_step_id,
             "action": action,
             "file_path": clean_path,
             "detail": detail.strip() if detail else "",
@@ -166,9 +194,9 @@ class WorkflowStore:
             raise KeyError("No matching workflow found. Call init_workflow first.")
         return self._workflows[target_id]
 
-    def _summarize_workflow(self, workflow: dict[str, Any]) -> dict[str, Any]:
-        """Build a lightweight copy of a workflow including derived counters."""
-        data = copy.deepcopy(workflow)
+    def _summarize_workflow(self, workflow: dict[str, Any], *, deepcopy_data: bool = True) -> dict[str, Any]:
+        """Build a copy or shallow view of a workflow including derived counters."""
+        data = copy.deepcopy(workflow) if deepcopy_data else dict(workflow)
         steps = data["steps"]
         done_count = sum(1 for s in steps if s["status"] in ("done", "skipped"))
         error_count = sum(1 for s in steps if s["status"] == "error")
@@ -373,6 +401,7 @@ class WorkflowStore:
                     detail=detail or step["title"],
                     parent_agent=parent_agent,
                     ts=now_str,
+                    step_id=step["id"],
                 )
 
             msg_detail = detail or step["title"]
@@ -473,8 +502,9 @@ class WorkflowStore:
         file_path: str,
         detail: str = "",
         parent_agent: str = "",
+        step_index: int | None = None,
     ) -> dict[str, Any]:
-        """Record a granular file read/edit/write/search/delete event for an agent."""
+        """Record a granular file read/edit/write/search/research/delete event for an agent."""
         normalized_action = (action or "").strip().lower()
         if normalized_action not in VALID_FILE_ACTIONS:
             raise ValueError(
@@ -494,6 +524,7 @@ class WorkflowStore:
                 detail=detail,
                 parent_agent=parent_agent,
                 ts=now_str,
+                step_id=step_index,
             )
             workflow["updated_at"] = now_str
             msg = f"[{normalized_action.upper()}] {entry['file_path']}"
@@ -561,6 +592,7 @@ class WorkflowStore:
         workflow_id: str | None = None,
         max_logs: int | None = None,
         max_activities: int | None = None,
+        strip_internal_ts: bool = False,
     ) -> dict[str, Any] | None:
         """Return a deep copy of the requested or active workflow, or None if empty."""
         with self._lock:
@@ -574,6 +606,12 @@ class WorkflowStore:
             if max_activities is not None:
                 limit = max(0, int(max_activities))
                 summary["file_activities"] = summary["file_activities"][-limit:] if limit > 0 else []
+            if strip_internal_ts:
+                summary.pop("started_ts", None)
+                summary.pop("finished_ts", None)
+                for step in summary.get("steps", []):
+                    step.pop("started_ts", None)
+                    step.pop("finished_ts", None)
             return summary
 
     def get_snapshot(self) -> dict[str, Any]:
@@ -583,3 +621,15 @@ class WorkflowStore:
                 "active_workflow_id": self._active_workflow_id,
                 "workflows": [self._summarize_workflow(wf) for wf in self._workflows.values()],
             }
+
+    def get_snapshot_json(self) -> str:
+        """Serialize the multi-workflow snapshot directly under lock without deepcopy."""
+        with self._lock:
+            payload = {
+                "active_workflow_id": self._active_workflow_id,
+                "workflows": [
+                    self._summarize_workflow(wf, deepcopy_data=False)
+                    for wf in self._workflows.values()
+                ],
+            }
+            return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))

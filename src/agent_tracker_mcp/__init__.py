@@ -17,6 +17,7 @@ runtime = TrackerRuntime()
 _session_lock = threading.Lock()
 _current_workflow_id: str | None = None
 _runtime_started = False
+_url_announced = False
 
 
 def _ensure_started() -> None:
@@ -73,8 +74,11 @@ def init_workflow(
     wf_id = result["workflow_id"]
     with _session_lock:
         _current_workflow_id = wf_id
+        include_url = not _url_announced
+        if include_url:
+            globals()["_url_announced"] = True
 
-    return f"ok {wf_id} ({runtime.dashboard_url})"
+    return f"ok {wf_id} ({runtime.dashboard_url})" if include_url else f"ok {wf_id}"
 
 
 @mcp.tool()
@@ -98,7 +102,7 @@ def update_step(
         workflow_id: Optional workflow ID.
         parent_agent: Optional parent agent name.
         active_file: Optional active file path.
-        file_action: Optional read|edit|write|search|delete.
+        file_action: Optional read|edit|write|search|research|delete.
     """
     _ensure_started()
     if status not in VALID_STEP_STATUSES:
@@ -138,16 +142,18 @@ def report_file_activity(
     detail: str = "",
     parent_agent: str = "",
     workflow_id: str = "",
+    step_index: int | None = None,
 ) -> str:
-    """Record a file operation for an agent.
+    """Record a file/research operation for an agent.
 
     Args:
         agent_name: Agent/subagent name.
-        action: read|edit|write|search|delete.
-        file_path: Target file path.
+        action: read|edit|write|search|research|delete.
+        file_path: Target file or query/topic.
         detail: Short note.
         parent_agent: Optional parent agent name.
         workflow_id: Optional workflow ID.
+        step_index: Optional 1-based step index.
     """
     _ensure_started()
     normalized_action = action.strip().lower()
@@ -167,6 +173,7 @@ def report_file_activity(
                 "file_path": file_path,
                 "detail": detail,
                 "parent_agent": parent_agent,
+                "step_index": step_index,
             },
         )
     except Exception as exc:
@@ -296,6 +303,7 @@ def get_workflow_state(
                 "workflow_id": target_wf_id,
                 "max_logs": max_logs,
                 "max_activities": max_activities,
+                "strip_internal_ts": True,
             },
         )
     except Exception as exc:
