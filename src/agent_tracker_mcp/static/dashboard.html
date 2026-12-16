@@ -582,7 +582,7 @@
     stroke-width: 1.2;
     stroke-dasharray: 4 6;
     pointer-events: none;
-    transition: r 0.32s var(--ease-apple), cx 0.32s var(--ease-apple), cy 0.32s var(--ease-apple);
+    transition: rx 0.32s var(--ease-apple), ry 0.32s var(--ease-apple), cx 0.32s var(--ease-apple), cy 0.32s var(--ease-apple);
   }
   @media (prefers-reduced-motion: reduce) {
     .node-card, .guide-ring, .edge-line { transition: none !important; }
@@ -957,12 +957,13 @@ const ACTION_W = 214;
 const MAX_ACTION_CARDS_PER_STEP = 5;
 const NODE_H_EST = 132;
 const ACTION_H_EST = 96;
-const RADIAL_RING_BASE = 270;
-const RADIAL_RING_STEP = 230;
+const ELLIPSE_RATIO_X = 1.28;
+const RADIAL_RING_BASE = 240;
+const RADIAL_RING_STEP = 205;
 const RADIAL_ARC_GAP = 32;
 const PAD_X = 84;
 const PAD_Y = 84;
-let graphLayoutMeta = { cx: 380, cy: 260, radii: [] };
+let graphLayoutMeta = { cx: 380, cy: 260, rings: [] };
 
 const stepExpandState = new Map();
 
@@ -1402,21 +1403,30 @@ function buildAgentGraph(wf) {
     if (!kids.length) return;
 
     if (depth === 0) {
-      // Root distributes full 360deg clockwise starting at 12 o'clock
-      const totalW = kids.reduce((acc, k) => acc + calcAngularWeight(k.id), 0) || 1;
+      // Root distributes full 360deg with smart start angle and balanced weights
+      const nKids = kids.length;
       let cursor = -Math.PI / 2;
+      if (nKids === 1 || nKids === 2) {
+        cursor = 0;
+      } else if (nKids === 4) {
+        cursor = -Math.PI * 3 / 4;
+      }
+      const ring1Weight = (k) => {
+        const subCount = (childrenMap.get(k.id) || []).length;
+        return 1 + Math.min(0.25, subCount * 0.06);
+      };
+      const totalW = kids.reduce((acc, k) => acc + ring1Weight(k), 0) || 1;
       kids.forEach((k) => {
-        const span = (calcAngularWeight(k.id) / totalW) * Math.PI * 2;
+        const span = (ring1Weight(k) / totalW) * Math.PI * 2;
         assignAngles(k, depth + 1, cursor, cursor + span);
         cursor += span;
       });
       return;
     }
 
-    // Sub-branches fan out symmetrically around parent's angle
+    // Sub-branches fan out gently around parent's direction
     const totalW = kids.reduce((acc, k) => acc + calcAngularWeight(k.id), 0) || 1;
-    const parentSpan = Math.max(0.28, aEnd - aStart);
-    const desiredSpan = Math.min(Math.PI * 1.15, Math.max(parentSpan, kids.length * 0.34));
+    const desiredSpan = Math.min(Math.PI * 0.85, Math.max(0.42, kids.length * 0.28));
     let cursor = node.angle - desiredSpan / 2;
     kids.forEach((k) => {
       const span = (calcAngularWeight(k.id) / totalW) * desiredSpan;
@@ -1433,45 +1443,46 @@ function buildAgentGraph(wf) {
     assignAngles(r, 1, a - 0.3, a + 0.3);
   });
 
-  // Compute non-overlapping radius for each concentric ring
+  // Compute non-overlapping ellipse radius for each concentric ring
   const maxDepth = Math.max(0, ...Array.from(depthBuckets.keys()));
   const ringRadii = [0];
 
-  function projectedFootprint(node, angle) {
-    const w = node.nodeW || NODE_W;
-    const h = estHeight(node);
-    return w * Math.abs(Math.sin(angle)) + h * Math.abs(Math.cos(angle));
+  function hasRingOverlap(ringNodes, r) {
+    const rx = r * ELLIPSE_RATIO_X;
+    const ry = r;
+    for (let i = 0; i < ringNodes.length; i++) {
+      const a = ringNodes[i];
+      const ax = Math.cos(a.angle) * rx;
+      const ay = Math.sin(a.angle) * ry;
+      const aw = (a.nodeW || NODE_W) + RADIAL_ARC_GAP;
+      const ah = estHeight(a) + RADIAL_ARC_GAP;
+      for (let j = i + 1; j < ringNodes.length; j++) {
+        const b = ringNodes[j];
+        const bx = Math.cos(b.angle) * rx;
+        const by = Math.sin(b.angle) * ry;
+        const bw = (b.nodeW || NODE_W) + RADIAL_ARC_GAP;
+        const bh = estHeight(b) + RADIAL_ARC_GAP;
+        if (Math.abs(ax - bx) < (aw + bw) / 2 && Math.abs(ay - by) < (ah + bh) / 2) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   for (let d = 1; d <= maxDepth; d++) {
     const ringNodes = [...(depthBuckets.get(d) || [])].sort((a, b) => a.angle - b.angle);
     const minStep = d === 1 ? RADIAL_RING_BASE : RADIAL_RING_STEP;
     let r = ringRadii[d - 1] + minStep;
-
-    if (ringNodes.length >= 2) {
-      for (let i = 0; i < ringNodes.length; i++) {
-        const curr = ringNodes[i];
-        const next = ringNodes[(i + 1) % ringNodes.length];
-        let delta = next.angle - curr.angle;
-        if (i === ringNodes.length - 1) {
-          delta = (next.angle + Math.PI * 2) - curr.angle;
-        }
-        if (delta <= 0.02 || delta >= Math.PI * 1.98) continue;
-
-        const spanA = projectedFootprint(curr, curr.angle);
-        const spanB = projectedFootprint(next, next.angle);
-        const requiredChord = (spanA + spanB) / 2 + RADIAL_ARC_GAP;
-        const halfSin = Math.sin(Math.min(delta, Math.PI) / 2);
-        if (halfSin > 0.02) {
-          const neededR = requiredChord / (2 * halfSin);
-          if (neededR > r) r = neededR;
-        }
-      }
+    let guard = 0;
+    while (ringNodes.length >= 2 && hasRingOverlap(ringNodes, r) && guard < 120) {
+      r += 14;
+      guard++;
     }
     ringRadii[d] = Math.round(r);
   }
 
-  // Convert polar (r, angle) to Cartesian and shift so all coords are positive
+  // Convert elliptical polar (rx, ry, angle) to Cartesian and shift positive
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -1479,10 +1490,12 @@ function buildAgentGraph(wf) {
 
   nodes.forEach((n) => {
     const r = ringRadii[n.depth || 0] || 0;
+    const rx = r * ELLIPSE_RATIO_X;
+    const ry = r;
     const w = n.nodeW || NODE_W;
     const h = estHeight(n);
-    const cx = n.depth === 0 ? 0 : Math.cos(n.angle) * r;
-    const cy = n.depth === 0 ? 0 : Math.sin(n.angle) * r;
+    const cx = n.depth === 0 ? 0 : Math.cos(n.angle) * rx;
+    const cy = n.depth === 0 ? 0 : Math.sin(n.angle) * ry;
     n._rx = cx;
     n._ry = cy;
     minX = Math.min(minX, cx - w / 2);
@@ -1515,7 +1528,10 @@ function buildAgentGraph(wf) {
   graphLayoutMeta = {
     cx: Math.round(offsetX),
     cy: Math.round(offsetY),
-    radii: ringRadii.slice(1)
+    rings: ringRadii.slice(1).map(r => ({
+      rx: Math.round(r * ELLIPSE_RATIO_X),
+      ry: Math.round(r)
+    }))
   };
 
   stage.style.width = stageW + 'px';
@@ -1865,14 +1881,15 @@ function mountGraph(nodes, wfId = null) {
   prevNodeStatusMap.clear();
   nodes.forEach(a => prevNodeStatusMap.set(a.id, a.status));
 
-  // 2. Draw subtle concentric guide rings behind edges
-  if (graphLayoutMeta && Array.isArray(graphLayoutMeta.radii)) {
-    graphLayoutMeta.radii.forEach((r) => {
-      if (!r || r <= 0) return;
-      const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  // 2. Draw subtle concentric elliptical guide rings behind edges
+  if (graphLayoutMeta && Array.isArray(graphLayoutMeta.rings)) {
+    graphLayoutMeta.rings.forEach((ringSpec) => {
+      if (!ringSpec || ringSpec.rx <= 0 || ringSpec.ry <= 0) return;
+      const ring = document.createElementNS('http://www.w3.org/2000/svg', 'ellipse');
       ring.setAttribute('cx', String(graphLayoutMeta.cx));
       ring.setAttribute('cy', String(graphLayoutMeta.cy));
-      ring.setAttribute('r', String(r));
+      ring.setAttribute('rx', String(ringSpec.rx));
+      ring.setAttribute('ry', String(ringSpec.ry));
       ring.setAttribute('class', 'guide-ring');
       edgesSvg.appendChild(ring);
     });
@@ -1924,11 +1941,17 @@ function mountGraph(nodes, wfId = null) {
     const inX = (acx - graphLayoutMeta.cx) / ra;
     const inY = (acy - graphLayoutMeta.cy) / ra;
 
-    const ctrlLen = Math.min(110, dist * 0.42);
-    const c1x = (x1 + outX * ctrlLen).toFixed(1);
-    const c1y = (y1 + outY * ctrlLen).toFixed(1);
-    const c2x = (x2 - inX * ctrlLen).toFixed(1);
-    const c2y = (y2 - inY * ctrlLen).toFixed(1);
+    const ctrlLen = Math.min(115, dist * 0.44);
+    const nx = -dirToChildY;
+    const ny = dirToChildX;
+    const bendSign = a.depth === 1
+      ? (Math.cos(a.angle || 0) >= 0 ? 1 : -1)
+      : ((a.angle || 0) >= (p.angle || 0) ? 1 : -1);
+    const sway = Math.min(34, dist * 0.14) * bendSign;
+    const c1x = (x1 + outX * ctrlLen + nx * sway).toFixed(1);
+    const c1y = (y1 + outY * ctrlLen + ny * sway).toFixed(1);
+    const c2x = (x2 - inX * ctrlLen - nx * sway).toFixed(1);
+    const c2y = (y2 - inY * ctrlLen - ny * sway).toFixed(1);
     const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 
     const color = a.status === 'done'
