@@ -195,6 +195,70 @@ class WorkflowStoreTests(unittest.TestCase):
         finally:
             hub.shutdown()
 
+    def test_auto_complete_prior_running_step_and_compact_state(self) -> None:
+        store = WorkflowStore()
+        wf_id, _ = store.init_workflow("Auto Advance", ["Step 1", "Step 2", "Step 3"], "MainAgent")
+
+        store.update_step(wf_id, 1, "running", "Working on 1", agent_name="WorkerA")
+        time.sleep(0.01)
+        # Advancing to step 2 running must auto-complete step 1 and mark WorkerA done.
+        store.update_step(wf_id, 2, "running", "Working on 2", agent_name="WorkerB")
+
+        state = store.get_workflow_state(wf_id)
+        self.assertIsNotNone(state)
+        self.assertEqual(state["steps"][0]["status"], "done")
+        self.assertIsNotNone(state["steps"][0]["duration_sec"])
+        self.assertEqual(state["steps"][1]["status"], "running")
+        self.assertEqual(state["agents"]["WorkerA"]["status"], "done")
+        self.assertEqual(state["agents"]["WorkerB"]["status"], "running")
+
+        for i in range(8):
+            store.log_event(wf_id, f"log {i}")
+            store.report_file_activity(wf_id, "WorkerB", "read", f"file_{i}.py")
+
+        compact = store.get_workflow_state(wf_id, max_logs=3, max_activities=2)
+        self.assertIsNotNone(compact)
+        self.assertEqual(len(compact["logs"]), 3)
+        self.assertEqual(
+            [item["message"] for item in compact["logs"]],
+            ["[READ] file_6.py", "log 7", "[READ] file_7.py"],
+        )
+        self.assertEqual(len(compact["file_activities"]), 2)
+        self.assertEqual(
+            [item["file_path"] for item in compact["file_activities"]],
+            ["file_6.py", "file_7.py"],
+        )
+
+    def test_mcp_tool_compact_responses(self) -> None:
+        import agent_tracker_mcp as mcp_mod
+
+        prev_runtime = mcp_mod.runtime
+        prev_started = mcp_mod._runtime_started
+        prev_wf_id = mcp_mod._current_workflow_id
+        test_rt = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        try:
+            self.assertTrue(test_rt.start())
+            mcp_mod.runtime = test_rt
+            mcp_mod._runtime_started = True
+            mcp_mod._current_workflow_id = None
+
+            init_out = mcp_mod.init_workflow("Compact WF", ["S1", "S2"])
+            self.assertTrue(init_out.startswith("ok wf-"))
+            self.assertEqual(mcp_mod.update_step(1, "running"), "ok")
+            self.assertEqual(mcp_mod.report_file_activity("MainAgent", "read", "a.py"), "ok")
+            self.assertEqual(mcp_mod.add_step("S3"), "ok #3")
+            self.assertEqual(mcp_mod.log_event("note"), "ok")
+
+            state_out = mcp_mod.get_workflow_state(max_logs=2, max_activities=1)
+            self.assertNotIn("\n", state_out)
+            self.assertIn('"task_title":"Compact WF"', state_out)
+            self.assertTrue(mcp_mod.finish_workflow("done", "all set").startswith("ok done "))
+        finally:
+            mcp_mod.runtime = prev_runtime
+            mcp_mod._runtime_started = prev_started
+            mcp_mod._current_workflow_id = prev_wf_id
+            test_rt.shutdown()
+
 
 class TrackerRuntimeTests(unittest.TestCase):
     """Tests for Hub/Client HTTP+SSE runtime and failover."""

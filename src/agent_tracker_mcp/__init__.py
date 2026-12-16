@@ -45,14 +45,14 @@ def init_workflow(
     conversation_id: str = "",
     conversation_title: str = "",
 ) -> str:
-    """Initialize a new workflow with ordered steps on the Web Dashboard.
+    """Start a workflow and return workflow_id.
 
     Args:
-        task_title: High-level title of the task being executed.
-        step_titles: Ordered list of step titles (e.g., ["Analyze", "Implement", "Test"]).
-        default_agent: Default agent role assigned to steps.
-        conversation_id: Optional conversation/thread ID to group related workflows in the sidebar.
-        conversation_title: Optional human-readable label for the conversation group.
+        task_title: Task title.
+        step_titles: Ordered step titles.
+        default_agent: Default agent role.
+        conversation_id: Optional conversation ID for sidebar grouping.
+        conversation_title: Optional sidebar group label.
     """
     global _current_workflow_id
     _ensure_started()
@@ -68,17 +68,13 @@ def init_workflow(
             },
         )
     except Exception as exc:
-        return f"Error initializing workflow: {exc}"
+        return f"err: {exc}"
 
     wf_id = result["workflow_id"]
     with _session_lock:
         _current_workflow_id = wf_id
 
-    mode = "Hub" if runtime.is_hub else "Client"
-    return (
-        f"Initialized workflow '{wf_id}' ({mode} mode) at {runtime.dashboard_url} "
-        f"with {len(step_titles)} steps."
-    )
+    return f"ok {wf_id} ({runtime.dashboard_url})"
 
 
 @mcp.tool()
@@ -92,26 +88,26 @@ def update_step(
     active_file: str = "",
     file_action: str = "",
 ) -> str:
-    """Update the status and detail of a workflow step in real time.
+    """Update step status (auto-completes prior running steps when starting a new step).
 
     Args:
-        step_index: 1-based index of the step to update.
-        status: New status; must be one of 'pending', 'running', 'done', 'error', 'skipped'.
-        detail: Short description of current progress or outcome.
-        agent_name: Role or sub-agent name handling this step.
-        workflow_id: Optional workflow ID; defaults to the active session workflow.
-        parent_agent: Optional parent agent name for subagent hierarchy edges.
-        active_file: Optional file path currently being accessed by this agent.
-        file_action: Optional file action ('read', 'edit', 'write', 'search', 'delete').
+        step_index: 1-based step index.
+        status: pending|running|done|error|skipped.
+        detail: Short progress note.
+        agent_name: Agent/subagent role.
+        workflow_id: Optional workflow ID.
+        parent_agent: Optional parent agent name.
+        active_file: Optional active file path.
+        file_action: Optional read|edit|write|search|delete.
     """
     _ensure_started()
     if status not in VALID_STEP_STATUSES:
-        return f"Error: status must be one of {VALID_STEP_STATUSES}."
+        return f"err: status must be one of {VALID_STEP_STATUSES}"
 
     if active_file.strip() and file_action.strip():
         normalized_action = file_action.strip().lower()
         if normalized_action not in VALID_FILE_ACTIONS:
-            return f"Error: file_action must be one of {VALID_FILE_ACTIONS}."
+            return f"err: file_action must be one of {VALID_FILE_ACTIONS}"
 
     target_wf_id = _resolve_target_workflow_id(workflow_id)
     try:
@@ -129,9 +125,9 @@ def update_step(
             },
         )
     except Exception as exc:
-        return f"Error updating step: {exc}"
+        return f"err: {exc}"
 
-    return f"Updated step {step_index} to '{status}'."
+    return "ok"
 
 
 @mcp.tool()
@@ -143,26 +139,26 @@ def report_file_activity(
     parent_agent: str = "",
     workflow_id: str = "",
 ) -> str:
-    """Report a granular file read/edit/write/search/delete activity for an agent or subagent.
+    """Record a file operation for an agent.
 
     Args:
-        agent_name: Agent or subagent name performing the file operation.
-        action: File operation; must be one of 'read', 'edit', 'write', 'search', 'delete'.
-        file_path: Path of the file being accessed.
-        detail: Optional short description of what the agent is doing with the file.
-        parent_agent: Optional parent agent name for subagent hierarchy edges.
-        workflow_id: Optional workflow ID; defaults to the active session workflow.
+        agent_name: Agent/subagent name.
+        action: read|edit|write|search|delete.
+        file_path: Target file path.
+        detail: Short note.
+        parent_agent: Optional parent agent name.
+        workflow_id: Optional workflow ID.
     """
     _ensure_started()
     normalized_action = action.strip().lower()
     if normalized_action not in VALID_FILE_ACTIONS:
-        return f"Error: action must be one of {VALID_FILE_ACTIONS}."
+        return f"err: action must be one of {VALID_FILE_ACTIONS}"
     if not file_path.strip():
-        return "Error: file_path must not be empty."
+        return "err: file_path empty"
 
     target_wf_id = _resolve_target_workflow_id(workflow_id)
     try:
-        entry = runtime.call(
+        runtime.call(
             "report_file_activity",
             {
                 "workflow_id": target_wf_id,
@@ -174,9 +170,9 @@ def report_file_activity(
             },
         )
     except Exception as exc:
-        return f"Error reporting file activity: {exc}"
+        return f"err: {exc}"
 
-    return f"Recorded [{entry['action'].upper()}] {entry['file_path']} for {entry['agent']}."
+    return "ok"
 
 
 @mcp.tool()
@@ -186,13 +182,13 @@ def add_step(
     after_step: int | None = None,
     workflow_id: str = "",
 ) -> str:
-    """Add a new pending step to the workflow dynamically.
+    """Insert a pending step.
 
     Args:
-        title: Title of the new step.
-        agent_name: Optional agent role assigned to the new step.
-        after_step: Optional 1-based step index after which to insert (0 inserts at start; None appends).
-        workflow_id: Optional workflow ID; defaults to the active session workflow.
+        title: Step title.
+        agent_name: Optional agent role.
+        after_step: 1-based index after which to insert (0=start, None=end).
+        workflow_id: Optional workflow ID.
     """
     _ensure_started()
     target_wf_id = _resolve_target_workflow_id(workflow_id)
@@ -207,9 +203,9 @@ def add_step(
             },
         )
     except Exception as exc:
-        return f"Error adding step: {exc}"
+        return f"err: {exc}"
 
-    return f"Added step {step['id']}: '{step['title']}'."
+    return f"ok #{step['id']}"
 
 
 @mcp.tool()
@@ -219,17 +215,17 @@ def log_event(
     agent_name: str = "",
     workflow_id: str = "",
 ) -> str:
-    """Append a structured log event to the workflow log stream.
+    """Append a workflow log entry.
 
     Args:
-        message: Log message text.
-        level: Log severity; one of 'info', 'success', 'warn', 'error'.
-        agent_name: Optional agent role emitting the log.
-        workflow_id: Optional workflow ID; defaults to the active session workflow.
+        message: Log text.
+        level: info|success|warn|error.
+        agent_name: Optional agent role.
+        workflow_id: Optional workflow ID.
     """
     _ensure_started()
     if level not in VALID_LOG_LEVELS:
-        return f"Error: level must be one of {VALID_LOG_LEVELS}."
+        return f"err: level must be one of {VALID_LOG_LEVELS}"
 
     target_wf_id = _resolve_target_workflow_id(workflow_id)
     try:
@@ -243,9 +239,9 @@ def log_event(
             },
         )
     except Exception as exc:
-        return f"Error logging event: {exc}"
+        return f"err: {exc}"
 
-    return f"Logged [{level}] event."
+    return "ok"
 
 
 @mcp.tool()
@@ -254,12 +250,12 @@ def finish_workflow(
     summary: str = "",
     workflow_id: str = "",
 ) -> str:
-    """Finalize a workflow and record its completion status and total duration.
+    """Finalize a workflow.
 
     Args:
-        status: Final workflow status; either 'done' or 'error'.
-        summary: Optional completion summary shown on the dashboard.
-        workflow_id: Optional workflow ID; defaults to the active session workflow.
+        status: done|error.
+        summary: Optional summary.
+        workflow_id: Optional workflow ID.
     """
     _ensure_started()
     target_wf_id = _resolve_target_workflow_id(workflow_id)
@@ -273,31 +269,41 @@ def finish_workflow(
             },
         )
     except Exception as exc:
-        return f"Error finishing workflow: {exc}"
+        return f"err: {exc}"
 
-    return (
-        f"Workflow '{wf['id']}' finished with status '{wf['status']}' "
-        f"in {wf.get('duration_sec')}s."
-    )
+    return f"ok {wf['status']} {wf.get('duration_sec')}s"
 
 
 @mcp.tool()
-def get_workflow_state(workflow_id: str = "") -> str:
-    """Retrieve the current workflow state as JSON for inspection.
+def get_workflow_state(
+    workflow_id: str = "",
+    max_logs: int = 5,
+    max_activities: int = 5,
+) -> str:
+    """Get compact workflow JSON (latest 5 logs/activities by default).
 
     Args:
-        workflow_id: Optional workflow ID; defaults to the active session workflow.
+        workflow_id: Optional workflow ID.
+        max_logs: Max recent logs to include.
+        max_activities: Max recent file activities to include.
     """
     _ensure_started()
     target_wf_id = _resolve_target_workflow_id(workflow_id)
     try:
-        state = runtime.call("get_workflow_state", {"workflow_id": target_wf_id})
+        state = runtime.call(
+            "get_workflow_state",
+            {
+                "workflow_id": target_wf_id,
+                "max_logs": max_logs,
+                "max_activities": max_activities,
+            },
+        )
     except Exception as exc:
-        return f"Error reading workflow state: {exc}"
+        return f"err: {exc}"
 
     if state is None:
-        return "No workflow initialized yet."
-    return json.dumps(state, ensure_ascii=False, indent=2)
+        return "none"
+    return json.dumps(state, ensure_ascii=False, separators=(",", ":"))
 
 
 def main() -> None:

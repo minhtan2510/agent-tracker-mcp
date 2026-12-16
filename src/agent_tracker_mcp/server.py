@@ -182,7 +182,11 @@ class TrackerRuntime:
                 summary=params.get("summary", ""),
             )
         elif action == "get_workflow_state":
-            result = self.store.get_workflow_state(workflow_id=params.get("workflow_id"))
+            result = self.store.get_workflow_state(
+                workflow_id=params.get("workflow_id"),
+                max_logs=params.get("max_logs"),
+                max_activities=params.get("max_activities"),
+            )
         elif action == "get_snapshot":
             result = self.store.get_snapshot()
         else:

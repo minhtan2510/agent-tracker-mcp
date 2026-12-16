@@ -290,6 +290,28 @@ class WorkflowStore:
 
             step = steps[step_index - 1]
             prev_status = step["status"]
+
+            if status == "running":
+                # Auto-complete earlier running steps so callers can advance with a single update_step call.
+                for prev_step in steps[: step_index - 1]:
+                    if prev_step["status"] == "running":
+                        prev_step["status"] = "done"
+                        prev_step["updated_at"] = now_str
+                        if prev_step["started_ts"] is None:
+                            prev_step["started_ts"] = now_ts
+                        prev_step["finished_ts"] = now_ts
+                        prev_step["duration_sec"] = _compute_duration(prev_step["started_ts"], now_ts)
+                        prev_agent = workflow.get("agents", {}).get(prev_step["agent"])
+                        if prev_agent is not None:
+                            has_other_running = any(
+                                s["status"] == "running" and s["agent"] == prev_step["agent"]
+                                for s in steps
+                                if s["id"] != step["id"]
+                            )
+                            if not has_other_running:
+                                prev_agent["status"] = "done"
+                                prev_agent["updated_at"] = now_str
+
             step["status"] = status
             step["updated_at"] = now_str
             if detail:
@@ -534,13 +556,25 @@ class WorkflowStore:
             )
             return self._summarize_workflow(workflow)
 
-    def get_workflow_state(self, workflow_id: str | None = None) -> dict[str, Any] | None:
+    def get_workflow_state(
+        self,
+        workflow_id: str | None = None,
+        max_logs: int | None = None,
+        max_activities: int | None = None,
+    ) -> dict[str, Any] | None:
         """Return a deep copy of the requested or active workflow, or None if empty."""
         with self._lock:
             target_id = workflow_id or self._active_workflow_id
             if not target_id or target_id not in self._workflows:
                 return None
-            return self._summarize_workflow(self._workflows[target_id])
+            summary = self._summarize_workflow(self._workflows[target_id])
+            if max_logs is not None:
+                limit = max(0, int(max_logs))
+                summary["logs"] = summary["logs"][-limit:] if limit > 0 else []
+            if max_activities is not None:
+                limit = max(0, int(max_activities))
+                summary["file_activities"] = summary["file_activities"][-limit:] if limit > 0 else []
+            return summary
 
     def get_snapshot(self) -> dict[str, Any]:
         """Return the full multi-workflow snapshot for SSE broadcasts and /api/state."""
