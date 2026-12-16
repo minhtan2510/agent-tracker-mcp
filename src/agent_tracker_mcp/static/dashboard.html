@@ -315,6 +315,11 @@
   .tag-pill.done { background: var(--green-tint); border-color: rgba(50, 215, 75, 0.35); color: var(--green); }
   .tag-pill.error { background: var(--red-tint); border-color: rgba(255, 69, 58, 0.35); color: var(--red); }
 
+  .update-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
   .update-pill {
     display: inline-flex;
     align-items: center;
@@ -332,7 +337,68 @@
   }
   .update-pill[hidden] { display: none; }
   .update-pill:hover { background: rgba(255, 159, 10, 0.22); }
-  .update-pill.copied {
+  .update-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 336px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--bg-glass);
+    backdrop-filter: saturate(180%) blur(22px);
+    -webkit-backdrop-filter: saturate(180%) blur(22px);
+    border: 1px solid var(--separator-strong);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.56);
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .update-popover[hidden] { display: none; }
+  .update-popover-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--label);
+  }
+  .update-popover-step {
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--label-2);
+  }
+  .update-cmd-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: rgba(11, 12, 16, 0.72);
+    border: 1px solid var(--separator);
+  }
+  .update-cmd-code {
+    flex: 1;
+    min-width: 0;
+    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    color: var(--label);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .update-copy-btn {
+    border: 1px solid var(--separator-strong);
+    background: var(--bg-cell);
+    color: var(--label);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .update-copy-btn:hover { background: rgba(255, 255, 255, 0.16); }
+  .update-copy-btn.copied {
     background: var(--green-tint);
     border-color: rgba(50, 215, 75, 0.35);
     color: var(--green);
@@ -927,7 +993,18 @@
         <div class="topbar-sub" id="wf-sub">Chờ agent khởi tạo workflow qua MCP...</div>
       </div>
       <div class="topbar-right">
-        <button type="button" class="update-pill" id="update-pill" hidden></button>
+        <div class="update-wrap" id="update-wrap">
+          <button type="button" class="update-pill" id="update-pill" hidden aria-expanded="false">Update available</button>
+          <div class="update-popover" id="update-popover" hidden role="dialog" aria-label="Hướng dẫn cập nhật">
+            <div class="update-popover-title">Có bản cập nhật mới</div>
+            <div class="update-popover-step">1. Chạy lệnh sau trong terminal để xóa cache cũ:</div>
+            <div class="update-cmd-row">
+              <code class="update-cmd-code" id="update-cmd-text">uv cache clean --force agent-tracker-mcp</code>
+              <button type="button" class="update-copy-btn" id="update-copy-btn">Copy</button>
+            </div>
+            <div class="update-popover-step">2. Reload lại MCP server <strong>agent-tracker</strong> trong IDE.</div>
+          </div>
+        </div>
         <span class="tag-pill" id="wf-status-pill">Idle</span>
         <button type="button" class="insp-open-btn" id="insp-open-btn" onclick="toggleInspector(true)">Inspector</button>
       </div>
@@ -2326,8 +2403,13 @@ evtSource.onerror = () => {
 };
 
 function checkUpdateStatus(retries = 1) {
+  const wrap = document.getElementById('update-wrap');
   const pill = document.getElementById('update-pill');
-  if (!pill) return;
+  const popover = document.getElementById('update-popover');
+  const cmdEl = document.getElementById('update-cmd-text');
+  const copyBtn = document.getElementById('update-copy-btn');
+  if (!wrap || !pill || !popover || !cmdEl || !copyBtn) return;
+
   fetch('/api/update-status')
     .then(r => r.json())
     .then(info => {
@@ -2337,23 +2419,47 @@ function checkUpdateStatus(retries = 1) {
       }
       if (!info.update_available) {
         pill.hidden = true;
+        popover.hidden = true;
         return;
       }
       const cmd = info.update_cmd || 'uv cache clean --force agent-tracker-mcp';
-      pill.textContent = `Update available (${info.remote_sha || 'new'})`;
-      pill.title = `Bản mới ${info.remote_sha || ''} (hiện tại ${info.local_sha || ''}). Click để copy: ${cmd}`;
+      pill.textContent = 'Update available';
+      pill.title = 'Có bản cập nhật mới. Bấm để xem hướng dẫn.';
+      cmdEl.textContent = cmd;
       pill.hidden = false;
-      pill.onclick = () => {
+
+      pill.onclick = (e) => {
+        e.stopPropagation();
+        const nextHidden = !popover.hidden;
+        popover.hidden = nextHidden;
+        pill.setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
+      };
+
+      copyBtn.onclick = (e) => {
+        e.stopPropagation();
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(cmd).catch(() => {});
         }
-        pill.classList.add('copied');
-        pill.textContent = 'Copied update cmd!';
+        copyBtn.classList.add('copied');
+        copyBtn.textContent = 'Copied!';
         setTimeout(() => {
-          pill.classList.remove('copied');
-          pill.textContent = `Update available (${info.remote_sha || 'new'})`;
-        }, 2200);
+          copyBtn.classList.remove('copied');
+          copyBtn.textContent = 'Copy';
+        }, 2000);
       };
+
+      document.addEventListener('click', (e) => {
+        if (!popover.hidden && !wrap.contains(e.target)) {
+          popover.hidden = true;
+          pill.setAttribute('aria-expanded', 'false');
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !popover.hidden) {
+          popover.hidden = true;
+          pill.setAttribute('aria-expanded', 'false');
+        }
+      });
     })
     .catch(() => {});
 }
