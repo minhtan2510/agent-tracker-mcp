@@ -1451,17 +1451,31 @@ function buildAgentGraph(wf) {
   return nodes;
 }
 
+const MIN_ZOOM = 0.35;
+const MAX_ZOOM = 2.0;
+
 function applyTransform() {
   stage.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
   document.getElementById('zoom-lbl').textContent = `${Math.round(zoom * 100)}%`;
 }
 
-function setZoom(delta) {
+function zoomAt(nextZoom, clientX, clientY) {
   const prev = zoom;
-  zoom = Math.min(1.65, Math.max(0.35, +(zoom + delta).toFixed(2)));
-  const cw = canvasArea.clientWidth;
-  panX = cw / 2 - ((cw / 2 - panX) / prev) * zoom;
+  const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +nextZoom.toFixed(3)));
+  if (clamped === prev) return;
+  const rect = canvasArea.getBoundingClientRect();
+  const anchorX = clientX - rect.left;
+  const anchorY = clientY - rect.top;
+  const ratio = clamped / prev;
+  panX = anchorX - (anchorX - panX) * ratio;
+  panY = anchorY - (anchorY - panY) * ratio;
+  zoom = clamped;
   applyTransform();
+}
+
+function setZoom(delta) {
+  const rect = canvasArea.getBoundingClientRect();
+  zoomAt(zoom + delta, rect.left + rect.width / 2, rect.top + rect.height / 2);
 }
 
 function fitView() {
@@ -1503,6 +1517,30 @@ window.addEventListener('mouseup', () => {
   dragging = false;
   canvasArea.classList.remove('panning');
 });
+
+canvasArea.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const modeScale = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 400 : 1);
+  const dx = e.deltaX * modeScale;
+  const dy = e.deltaY * modeScale;
+
+  if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    const panDelta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+    panX -= panDelta;
+    applyTransform();
+    return;
+  }
+
+  if (!e.ctrlKey && !e.metaKey && Math.abs(dx) > Math.abs(dy) * 1.2 && Math.abs(dx) > 0) {
+    panX -= dx;
+    applyTransform();
+    return;
+  }
+
+  const clampedDy = Math.max(-180, Math.min(180, dy));
+  const factor = Math.exp(-clampedDy * 0.0015);
+  zoomAt(zoom * factor, e.clientX, e.clientY);
+}, { passive: false });
 
 const convOpenState = new Map();
 
