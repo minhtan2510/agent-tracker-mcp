@@ -130,64 +130,73 @@ class TrackerRuntime:
                 except (queue.Empty, queue.Full):
                     pass
 
+    @staticmethod
+    def _pick(params: dict[str, Any], *keys: str, default: Any = None) -> Any:
+        """Return the first present non-None value from candidate keys."""
+        for key in keys:
+            if key in params and params[key] is not None:
+                return params[key]
+        return default
+
     def _dispatch_local(self, action: str, params: dict[str, Any]) -> Any:
         """Execute a store action locally and broadcast SSE updates when mutated."""
+        pick = self._pick
         if action == "init_workflow":
             wf_id, summary = self.store.init_workflow(
-                task_title=params["task_title"],
-                step_titles=params["step_titles"],
-                default_agent=params.get("default_agent", "MainAgent"),
-                workflow_id=params.get("workflow_id"),
-                conversation_id=params.get("conversation_id", ""),
-                conversation_title=params.get("conversation_title", ""),
+                task_title=pick(params, "task_title", "t"),
+                step_titles=pick(params, "step_titles", "st"),
+                default_agent=pick(params, "default_agent", "ag", default="MainAgent"),
+                workflow_id=pick(params, "workflow_id", "wf"),
+                conversation_id=pick(params, "conversation_id", "cid", default=""),
+                conversation_title=pick(params, "conversation_title", "ctitle", default=""),
             )
             result: Any = {"workflow_id": wf_id, "workflow": summary}
         elif action == "update_step":
             result = self.store.update_step(
-                workflow_id=params.get("workflow_id"),
-                step_index=int(params["step_index"]),
-                status=params["status"],
-                detail=params.get("detail", ""),
-                agent_name=params.get("agent_name", ""),
-                parent_agent=params.get("parent_agent", ""),
-                active_file=params.get("active_file", ""),
-                file_action=params.get("file_action", ""),
+                workflow_id=pick(params, "workflow_id", "wf"),
+                step_index=int(pick(params, "step_index", "i")),
+                status=pick(params, "status", "s"),
+                detail=pick(params, "detail", "d", default=""),
+                agent_name=pick(params, "agent_name", "ag", default=""),
+                parent_agent=pick(params, "parent_agent", "pa", default=""),
+                active_file=pick(params, "active_file", "f", default=""),
+                file_action=pick(params, "file_action", "a", default=""),
             )
         elif action == "report_file_activity":
-            step_idx = params.get("step_index")
+            step_idx = pick(params, "step_index", "i")
             result = self.store.report_file_activity(
-                workflow_id=params.get("workflow_id"),
-                agent_name=params.get("agent_name", ""),
-                action=params["action"],
-                file_path=params["file_path"],
-                detail=params.get("detail", ""),
-                parent_agent=params.get("parent_agent", ""),
+                workflow_id=pick(params, "workflow_id", "wf"),
+                agent_name=pick(params, "agent_name", "ag", default=""),
+                action=pick(params, "action", "a"),
+                file_path=pick(params, "file_path", "f"),
+                detail=pick(params, "detail", "d", default=""),
+                parent_agent=pick(params, "parent_agent", "pa", default=""),
                 step_index=int(step_idx) if step_idx is not None else None,
             )
         elif action == "add_step":
-            after_step = params.get("after_step")
+            after_step = pick(params, "after_step", "after")
             result = self.store.add_step(
-                workflow_id=params.get("workflow_id"),
-                title=params["title"],
-                agent_name=params.get("agent_name", ""),
+                workflow_id=pick(params, "workflow_id", "wf"),
+                title=pick(params, "title", "t"),
+                agent_name=pick(params, "agent_name", "ag", default=""),
                 after_step=int(after_step) if after_step is not None else None,
             )
         elif action == "log_event":
             result = self.store.log_event(
-                workflow_id=params.get("workflow_id"),
-                message=params["message"],
-                level=params.get("level", "info"),
-                agent_name=params.get("agent_name", ""),
+                workflow_id=pick(params, "workflow_id", "wf"),
+                message=pick(params, "message", "m"),
+                level=pick(params, "level", "lv", default="info"),
+                agent_name=pick(params, "agent_name", "ag", default=""),
             )
         elif action == "finish_workflow":
             result = self.store.finish_workflow(
-                workflow_id=params.get("workflow_id"),
-                status=params.get("status", "done"),
-                summary=params.get("summary", ""),
+                workflow_id=pick(params, "workflow_id", "wf"),
+                status=pick(params, "status", "s", default="done"),
+                summary=pick(params, "summary", "d", default=""),
             )
         elif action == "get_workflow_state":
             result = self.store.get_workflow_state(
-                workflow_id=params.get("workflow_id"),
+                workflow_id=pick(params, "workflow_id", "wf"),
                 max_logs=params.get("max_logs"),
                 max_activities=params.get("max_activities"),
                 strip_internal_ts=bool(params.get("strip_internal_ts", False)),

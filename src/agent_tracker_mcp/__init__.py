@@ -40,32 +40,20 @@ def _resolve_target_workflow_id(workflow_id: str) -> str | None:
 
 @mcp.tool()
 def init_workflow(
-    task_title: str,
-    step_titles: list[str],
-    default_agent: str = "MainAgent",
-    conversation_id: str = "",
-    conversation_title: str = "",
+    t: str,
+    st: list[str],
+    ag: str = "MainAgent",
 ) -> str:
-    """Start a workflow and return workflow_id.
-
-    Args:
-        task_title: Task title.
-        step_titles: Ordered step titles.
-        default_agent: Default agent role.
-        conversation_id: Optional conversation ID for sidebar grouping.
-        conversation_title: Optional sidebar group label.
-    """
+    """Start workflow and return wf_id. t=title, st=step titles, ag=default agent."""
     global _current_workflow_id
     _ensure_started()
     try:
         result = runtime.call(
             "init_workflow",
             {
-                "task_title": task_title,
-                "step_titles": step_titles,
-                "default_agent": default_agent,
-                "conversation_id": conversation_id,
-                "conversation_title": conversation_title,
+                "t": t,
+                "st": st,
+                "ag": ag,
             },
         )
     except Exception as exc:
@@ -83,49 +71,37 @@ def init_workflow(
 
 @mcp.tool()
 def update_step(
-    step_index: int,
-    status: str,
-    detail: str = "",
-    agent_name: str = "",
-    workflow_id: str = "",
-    parent_agent: str = "",
-    active_file: str = "",
-    file_action: str = "",
+    i: int,
+    s: str,
+    d: str = "",
+    ag: str = "",
+    f: str = "",
+    a: str = "",
+    pa: str = "",
 ) -> str:
-    """Update step status (auto-completes prior running steps when starting a new step).
-
-    Args:
-        step_index: 1-based step index.
-        status: pending|running|done|error|skipped.
-        detail: Short progress note.
-        agent_name: Agent/subagent role.
-        workflow_id: Optional workflow ID.
-        parent_agent: Optional parent agent name.
-        active_file: Optional active file path.
-        file_action: Optional read|edit|write|search|research|delete.
-    """
+    """Update step i (1-based). s=pending|running|done|error|skipped, d=detail, ag=agent, f=file, a=read|edit|write|search|research|delete, pa=parent."""
     _ensure_started()
-    if status not in VALID_STEP_STATUSES:
-        return f"err: status must be one of {VALID_STEP_STATUSES}"
+    if s not in VALID_STEP_STATUSES:
+        return f"err: s must be one of {VALID_STEP_STATUSES}"
 
-    if active_file.strip() and file_action.strip():
-        normalized_action = file_action.strip().lower()
+    if f.strip() and a.strip():
+        normalized_action = a.strip().lower()
         if normalized_action not in VALID_FILE_ACTIONS:
-            return f"err: file_action must be one of {VALID_FILE_ACTIONS}"
+            return f"err: a must be one of {VALID_FILE_ACTIONS}"
 
-    target_wf_id = _resolve_target_workflow_id(workflow_id)
+    target_wf_id = _resolve_target_workflow_id("")
     try:
         runtime.call(
             "update_step",
             {
-                "workflow_id": target_wf_id,
-                "step_index": step_index,
-                "status": status,
-                "detail": detail,
-                "agent_name": agent_name,
-                "parent_agent": parent_agent,
-                "active_file": active_file,
-                "file_action": file_action,
+                "wf": target_wf_id,
+                "i": i,
+                "s": s,
+                "d": d,
+                "ag": ag,
+                "pa": pa,
+                "f": f,
+                "a": a,
             },
         )
     except Exception as exc:
@@ -136,44 +112,33 @@ def update_step(
 
 @mcp.tool()
 def report_file_activity(
-    agent_name: str,
-    action: str,
-    file_path: str,
-    detail: str = "",
-    parent_agent: str = "",
-    workflow_id: str = "",
-    step_index: int | None = None,
+    ag: str,
+    a: str,
+    f: str,
+    d: str = "",
+    pa: str = "",
+    i: int | None = None,
 ) -> str:
-    """Record a file/research operation for an agent.
-
-    Args:
-        agent_name: Agent/subagent name.
-        action: read|edit|write|search|research|delete.
-        file_path: Target file or query/topic.
-        detail: Short note.
-        parent_agent: Optional parent agent name.
-        workflow_id: Optional workflow ID.
-        step_index: Optional 1-based step index.
-    """
+    """Log file/research op. ag=agent, a=read|edit|write|search|research|delete, f=file/query, d=note, pa=parent, i=step."""
     _ensure_started()
-    normalized_action = action.strip().lower()
+    normalized_action = a.strip().lower()
     if normalized_action not in VALID_FILE_ACTIONS:
-        return f"err: action must be one of {VALID_FILE_ACTIONS}"
-    if not file_path.strip():
-        return "err: file_path empty"
+        return f"err: a must be one of {VALID_FILE_ACTIONS}"
+    if not f.strip():
+        return "err: f empty"
 
-    target_wf_id = _resolve_target_workflow_id(workflow_id)
+    target_wf_id = _resolve_target_workflow_id("")
     try:
         runtime.call(
             "report_file_activity",
             {
-                "workflow_id": target_wf_id,
-                "agent_name": agent_name,
-                "action": normalized_action,
-                "file_path": file_path,
-                "detail": detail,
-                "parent_agent": parent_agent,
-                "step_index": step_index,
+                "wf": target_wf_id,
+                "ag": ag,
+                "a": normalized_action,
+                "f": f,
+                "d": d,
+                "pa": pa,
+                "i": i,
             },
         )
     except Exception as exc:
@@ -184,29 +149,21 @@ def report_file_activity(
 
 @mcp.tool()
 def add_step(
-    title: str,
-    agent_name: str = "",
-    after_step: int | None = None,
-    workflow_id: str = "",
+    t: str,
+    ag: str = "",
+    after: int | None = None,
 ) -> str:
-    """Insert a pending step.
-
-    Args:
-        title: Step title.
-        agent_name: Optional agent role.
-        after_step: 1-based index after which to insert (0=start, None=end).
-        workflow_id: Optional workflow ID.
-    """
+    """Insert pending step. t=title, ag=agent, after=1-based index (0=start, None=end)."""
     _ensure_started()
-    target_wf_id = _resolve_target_workflow_id(workflow_id)
+    target_wf_id = _resolve_target_workflow_id("")
     try:
         step = runtime.call(
             "add_step",
             {
-                "workflow_id": target_wf_id,
-                "title": title,
-                "agent_name": agent_name,
-                "after_step": after_step,
+                "wf": target_wf_id,
+                "t": t,
+                "ag": ag,
+                "after": after,
             },
         )
     except Exception as exc:
@@ -217,32 +174,24 @@ def add_step(
 
 @mcp.tool()
 def log_event(
-    message: str,
-    level: str = "info",
-    agent_name: str = "",
-    workflow_id: str = "",
+    m: str,
+    lv: str = "info",
+    ag: str = "",
 ) -> str:
-    """Append a workflow log entry.
-
-    Args:
-        message: Log text.
-        level: info|success|warn|error.
-        agent_name: Optional agent role.
-        workflow_id: Optional workflow ID.
-    """
+    """Append log. m=text, lv=info|success|warn|error, ag=agent."""
     _ensure_started()
-    if level not in VALID_LOG_LEVELS:
-        return f"err: level must be one of {VALID_LOG_LEVELS}"
+    if lv not in VALID_LOG_LEVELS:
+        return f"err: lv must be one of {VALID_LOG_LEVELS}"
 
-    target_wf_id = _resolve_target_workflow_id(workflow_id)
+    target_wf_id = _resolve_target_workflow_id("")
     try:
         runtime.call(
             "log_event",
             {
-                "workflow_id": target_wf_id,
-                "message": message,
-                "level": level,
-                "agent_name": agent_name,
+                "wf": target_wf_id,
+                "m": m,
+                "lv": lv,
+                "ag": ag,
             },
         )
     except Exception as exc:
@@ -253,56 +202,42 @@ def log_event(
 
 @mcp.tool()
 def finish_workflow(
-    status: str = "done",
-    summary: str = "",
-    workflow_id: str = "",
+    s: str = "done",
+    d: str = "",
+    wf: str = "",
 ) -> str:
-    """Finalize a workflow.
-
-    Args:
-        status: done|error.
-        summary: Optional summary.
-        workflow_id: Optional workflow ID.
-    """
+    """Finalize workflow. s=done|error, d=summary, wf=optional workflow_id."""
     _ensure_started()
-    target_wf_id = _resolve_target_workflow_id(workflow_id)
+    target_wf_id = _resolve_target_workflow_id(wf)
     try:
-        wf = runtime.call(
+        res = runtime.call(
             "finish_workflow",
             {
-                "workflow_id": target_wf_id,
-                "status": status,
-                "summary": summary,
+                "wf": target_wf_id,
+                "s": s,
+                "d": d,
             },
         )
     except Exception as exc:
         return f"err: {exc}"
 
-    return f"ok {wf['status']} {wf.get('duration_sec')}s"
+    return f"ok {res['status']} {res.get('duration_sec')}s"
 
 
 @mcp.tool()
 def get_workflow_state(
-    workflow_id: str = "",
-    max_logs: int = 5,
-    max_activities: int = 5,
+    wf: str = "",
 ) -> str:
-    """Get compact workflow JSON (latest 5 logs/activities by default).
-
-    Args:
-        workflow_id: Optional workflow ID.
-        max_logs: Max recent logs to include.
-        max_activities: Max recent file activities to include.
-    """
+    """Get compact workflow JSON (latest 5 logs/activities). wf=optional workflow_id."""
     _ensure_started()
-    target_wf_id = _resolve_target_workflow_id(workflow_id)
+    target_wf_id = _resolve_target_workflow_id(wf)
     try:
         state = runtime.call(
             "get_workflow_state",
             {
-                "workflow_id": target_wf_id,
-                "max_logs": max_logs,
-                "max_activities": max_activities,
+                "wf": target_wf_id,
+                "max_logs": 5,
+                "max_activities": 5,
                 "strip_internal_ts": True,
             },
         )

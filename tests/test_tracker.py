@@ -257,26 +257,47 @@ class WorkflowStoreTests(unittest.TestCase):
             init_out = mcp_mod.init_workflow("Compact WF", ["S1", "S2"])
             self.assertTrue(init_out.startswith("ok wf-"))
             self.assertIn("http://", init_out)
-            second_init_out = mcp_mod.init_workflow("Second WF", ["S1"])
-            self.assertTrue(second_init_out.startswith("ok wf-"))
-            self.assertNotIn("http://", second_init_out)
-
-            # Switch back to first workflow to verify step updates & stripped timestamps.
             first_wf_id = init_out.split()[1]
-            self.assertEqual(mcp_mod.update_step(1, "running", workflow_id=first_wf_id), "ok")
+
+            self.assertEqual(mcp_mod.update_step(1, "running", d="Working", ag="MainAgent", f="a.py", a="read"), "ok")
             self.assertEqual(
-                mcp_mod.report_file_activity("MainAgent", "read", "a.py", workflow_id=first_wf_id),
+                mcp_mod.report_file_activity("MainAgent", "edit", "a.py", d="Updated"),
                 "ok",
             )
-            self.assertEqual(mcp_mod.add_step("S3", workflow_id=first_wf_id), "ok #3")
-            self.assertEqual(mcp_mod.log_event("note", workflow_id=first_wf_id), "ok")
+            self.assertEqual(mcp_mod.add_step("S3"), "ok #3")
+            self.assertEqual(mcp_mod.log_event("note"), "ok")
 
-            state_out = mcp_mod.get_workflow_state(workflow_id=first_wf_id, max_logs=2, max_activities=1)
+            state_out = mcp_mod.get_workflow_state()
             self.assertNotIn("\n", state_out)
             self.assertIn('"task_title":"Compact WF"', state_out)
             self.assertNotIn('"started_ts"', state_out)
             self.assertNotIn('"finished_ts"', state_out)
-            self.assertTrue(mcp_mod.finish_workflow("done", "all set", workflow_id=first_wf_id).startswith("ok done "))
+            self.assertTrue(mcp_mod.finish_workflow("done", "all set").startswith("ok done "))
+
+            # Second workflow omits URL announcement and supports explicit wf on get/finish.
+            second_init_out = mcp_mod.init_workflow("Second WF", ["S1"])
+            self.assertTrue(second_init_out.startswith("ok wf-"))
+            self.assertNotIn("http://", second_init_out)
+            self.assertIn('"task_title":"Compact WF"', mcp_mod.get_workflow_state(wf=first_wf_id))
+            self.assertTrue(mcp_mod.finish_workflow("done", "done 2").startswith("ok done "))
+
+            # Runtime must still accept legacy long keys for backward compatibility.
+            legacy_wf = test_rt.call(
+                "init_workflow",
+                {"task_title": "Legacy WF", "step_titles": ["L1"], "default_agent": "MainAgent"},
+            )["workflow_id"]
+            test_rt.call(
+                "update_step",
+                {
+                    "workflow_id": legacy_wf,
+                    "step_index": 1,
+                    "status": "done",
+                    "detail": "legacy ok",
+                    "agent_name": "MainAgent",
+                },
+            )
+            legacy_state = test_rt.call("get_workflow_state", {"workflow_id": legacy_wf})
+            self.assertEqual(legacy_state["steps"][0]["status"], "done")
 
             # Broadcast must skip snapshot serialization when no SSE clients are connected.
             called = False
