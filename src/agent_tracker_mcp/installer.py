@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-DEFAULT_REPO_URL = "git+https://github.com/minhtan2510/gemini-agent-tracker"
+DEFAULT_REPO_URL = "git+https://github.com/minhtan2510/agent-tracker-mcp"
 SERVER_KEY = "agent-tracker"
 UI_COMMAND_NAME = "agent-tracker-dashboard"
 

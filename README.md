@@ -23,7 +23,7 @@ Real-time Node Graph and workflow progress dashboard MCP server for coding agent
 Run the installer directly from GitHub with `uvx` to detect Antigravity, Cursor, or Claude Desktop configurations, append the `agent-tracker` entry, and install `agent-tracker-dashboard` into `~/.local/bin`:
 
 ```bash
-uvx --from git+https://github.com/minhtan2510/gemini-agent-tracker agent-tracker-install
+uvx --from git+https://github.com/minhtan2510/agent-tracker-mcp agent-tracker-install
 ```
 
 > [!TIP]
@@ -42,7 +42,7 @@ Add `agent-tracker` to your MCP client configuration (for example `mcp_config.js
       "args": [
         "run",
         "--with",
-        "agent-tracker-mcp @ git+https://github.com/minhtan2510/gemini-agent-tracker",
+        "agent-tracker-mcp @ git+https://github.com/minhtan2510/agent-tracker-mcp",
         "agent-tracker-mcp"
       ]
     }
@@ -53,8 +53,8 @@ Add `agent-tracker` to your MCP client configuration (for example `mcp_config.js
 For local development:
 
 ```bash
-git clone https://github.com/minhtan2510/gemini-agent-tracker.git
-cd gemini-agent-tracker
+git clone https://github.com/minhtan2510/agent-tracker-mcp.git
+cd agent-tracker-mcp
 uv sync
 ```
 
