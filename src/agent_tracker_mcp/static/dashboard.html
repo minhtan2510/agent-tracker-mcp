@@ -231,16 +231,7 @@
     border-radius: 999px;
     background: var(--bg-cell);
     color: var(--label-3);
-    font-variant-numeric: tabular-nums;
     flex-shrink: 0;
-  }
-  .conv-count.running {
-    background: rgba(245, 158, 11, 0.14);
-    color: #f59e0b;
-  }
-  .conv-count.error {
-    background: var(--red-tint);
-    color: var(--red);
   }
   .conv-items {
     display: none;
@@ -297,24 +288,11 @@
   .wf-card.active .wf-title { font-weight: 600; }
   .wf-count-pill {
     font-size: 11.5px;
-    font-weight: 500;
     color: var(--label-2);
     font-variant-numeric: tabular-nums;
-    padding: 1px 6px;
-    border-radius: 6px;
     flex-shrink: 0;
   }
-  .wf-count-pill.running {
-    color: #f59e0b;
-    background: rgba(245, 158, 11, 0.12);
-    font-weight: 600;
-  }
-  .wf-count-pill.done { color: rgba(75, 216, 107, 0.86); }
-  .wf-count-pill.error {
-    color: var(--red);
-    background: rgba(239, 68, 68, 0.12);
-    font-weight: 600;
-  }
+  .wf-count-pill.error { color: var(--red); font-weight: 600; }
 
   /* Center Canvas */
   .main {
@@ -362,19 +340,6 @@
     font-variant-numeric: tabular-nums;
   }
   .topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-
-  .tag-pill {
-    font-size: 11px;
-    font-weight: 600;
-    padding: 5px 11px;
-    border-radius: var(--r-pill);
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid var(--separator);
-    color: var(--label-2);
-  }
-  .tag-pill.running { background: var(--orange-tint); border-color: rgba(255, 159, 10, 0.35); color: var(--orange); }
-  .tag-pill.done { background: var(--green-tint); border-color: rgba(50, 215, 75, 0.35); color: var(--green); }
-  .tag-pill.error { background: var(--red-tint); border-color: rgba(255, 69, 58, 0.35); color: var(--red); }
 
   .update-wrap {
     position: relative;
@@ -1247,11 +1212,19 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
   }
-  .insp-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .insp-head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
   .insp-head h2 {
+    flex: 1;
+    min-width: 0;
     font-size: 16px;
+    line-height: 1.25;
     font-weight: 600;
     letter-spacing: -0.01em;
     white-space: nowrap;
@@ -1259,8 +1232,13 @@
     text-overflow: ellipsis;
   }
   .insp-badge {
-    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    line-height: 1.2;
     font-weight: 600;
+    letter-spacing: 0.02em;
     padding: 3px 9px;
     border-radius: var(--r-pill);
     text-transform: uppercase;
@@ -1587,7 +1565,6 @@
             <div class="update-popover-step">2. Reload lại MCP server <strong>agent-tracker</strong> trong IDE.</div>
           </div>
         </div>
-        <span class="tag-pill" id="wf-status-pill">Idle</span>
         <button
           type="button"
           class="panel-toggle-btn"
@@ -1639,13 +1616,13 @@
 
   <aside class="inspector" id="inspector-panel" aria-label="Agent inspector">
     <div class="insp-head">
-      <div class="insp-head-left">
-        <h2 id="insp-name">—</h2>
+      <h2 id="insp-name">—</h2>
+      <div class="insp-head-actions">
         <span class="insp-badge" id="insp-status">—</span>
+        <button type="button" class="drawer-close-btn" onclick="setRightPanelOpen(false)" aria-label="Đóng inspector">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>
+        </button>
       </div>
-      <button type="button" class="drawer-close-btn" onclick="setRightPanelOpen(false)" aria-label="Đóng inspector">
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>
-      </button>
     </div>
     <div class="insp-body" id="insp-body">
       <div class="grouped-empty">Chọn một card trên đồ thị để xem chi tiết bước thực hiện, hoạt động và logs.</div>
@@ -1741,7 +1718,6 @@ const connPillEl = document.getElementById('conn-pill');
 const wfListEl = document.getElementById('wf-list');
 const wfTitleEl = document.getElementById('wf-title');
 const wfSubEl = document.getElementById('wf-sub');
-const wfStatusPillEl = document.getElementById('wf-status-pill');
 const wfProgressFillEl = document.getElementById('wf-progress-fill');
 const canvasArea = document.getElementById('canvas-area');
 const emptyCanvasEl = document.getElementById('empty-canvas');
@@ -3008,9 +2984,7 @@ function renderSidebar(workflows, activeId) {
     }
 
     const hasRunning = grp.workflows.some(w => w.status === 'running');
-    const hasError = grp.workflows.some(w => w.status === 'error');
     const hasActive = grp.workflows.some(w => w.id === activeId);
-    const groupCountCls = hasRunning ? ' running' : hasError ? ' error' : '';
     const isOpen = convOpenState.has(grp.id)
       ? convOpenState.get(grp.id)
       : (groups.length === 1 || hasActive || hasRunning);
@@ -3025,7 +2999,7 @@ function renderSidebar(workflows, activeId) {
     headerBtn.innerHTML = `
       <svg class="conv-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 4 10 8 6 12"></polyline></svg>
       <span class="conv-title">${escapeHtml(grp.title)}</span>
-      <span class="conv-count${groupCountCls}">${grp.workflows.length}</span>
+      <span class="conv-count">${grp.workflows.length}</span>
     `;
     headerBtn.onclick = () => {
       const nextOpen = !groupEl.classList.contains('open');
@@ -3057,16 +3031,9 @@ function renderSidebar(workflows, activeId) {
       const countText = wf.status === 'error'
         ? `Lỗi · ${wf.completed_steps}/${wf.total_steps}`
         : `${wf.completed_steps}/${wf.total_steps}`;
-      const countStatusCls = wf.status === 'error'
-        ? ' error'
-        : wf.status === 'running'
-          ? ' running'
-          : wf.status === 'done'
-            ? ' done'
-            : '';
       btn.innerHTML = `
         <span class="wf-title">${escapeHtml(wf.task_title)}</span>
-        <span class="wf-count-pill${countStatusCls}">${countText}</span>
+        <span class="wf-count-pill${wf.status === 'error' ? ' error' : ''}">${countText}</span>
       `;
       itemsEl.appendChild(btn);
     });
@@ -3081,8 +3048,6 @@ function updateTopbarMeta(wf, agentCount) {
   if (!wf) {
     wfTitleEl.textContent = 'Chưa có workflow nào';
     wfSubEl.textContent = 'Chờ agent khởi tạo workflow qua MCP...';
-    wfStatusPillEl.textContent = 'Idle';
-    wfStatusPillEl.className = 'tag-pill';
     wfProgressFillEl.style.width = '0%';
     wfProgressFillEl.className = 'topbar-progress-fill';
     return;
@@ -3092,10 +3057,9 @@ function updateTopbarMeta(wf, agentCount) {
   const parts = [];
   if (agentCount > 1) parts.push(`${agentCount} agents`);
   parts.push(`${wf.completed_steps}/${wf.total_steps} bước`);
+  if (wf.status === 'error') parts.push('Lỗi');
   if (dur && dur !== '—') parts.push(dur);
   wfSubEl.textContent = parts.join(' · ');
-  wfStatusPillEl.textContent = statusLabel(wf.status);
-  wfStatusPillEl.className = `tag-pill ${wf.status}`;
   const pct = (wf.status === 'error' || (wf.status === 'done' && wf.total_steps === 0))
     ? 100
     : (wf.total_steps > 0 ? Math.round((wf.completed_steps / wf.total_steps) * 100) : 0);
