@@ -106,7 +106,7 @@
   .sidebar-inner {
     flex: 1;
     min-width: 220px;
-    padding: 16px 12px;
+    padding: 16px 6px 16px 12px;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -1253,7 +1253,7 @@
 
   .insp-body {
     min-width: 256px;
-    padding: 16px;
+    padding: 16px 10px 16px 16px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
@@ -1344,6 +1344,97 @@
   }
   .log-line:last-child { border-bottom: none; }
 
+  /* Apple macOS-style slim overlay scrollbars & scroll edge fade */
+  .sidebar-inner,
+  .insp-body {
+    color-scheme: dark;
+    scrollbar-gutter: stable;
+    --scroll-mask-top: 0px;
+    --scroll-mask-bottom: 0px;
+  }
+  .sidebar-inner.can-scroll-up,
+  .insp-body.can-scroll-up {
+    --scroll-mask-top: 18px;
+  }
+  .sidebar-inner.can-scroll-down,
+  .insp-body.can-scroll-down {
+    --scroll-mask-bottom: 20px;
+  }
+  .sidebar-inner.can-scroll-up,
+  .sidebar-inner.can-scroll-down,
+  .insp-body.can-scroll-up,
+  .insp-body.can-scroll-down {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0px,
+      #000 var(--scroll-mask-top),
+      #000 calc(100% - var(--scroll-mask-bottom)),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0px,
+      #000 var(--scroll-mask-top),
+      #000 calc(100% - var(--scroll-mask-bottom)),
+      transparent 100%
+    );
+  }
+  .sidebar-inner::-webkit-scrollbar,
+  .insp-body::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .sidebar-inner::-webkit-scrollbar-track,
+  .insp-body::-webkit-scrollbar-track,
+  .sidebar-inner::-webkit-scrollbar-corner,
+  .insp-body::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  .sidebar-inner::-webkit-scrollbar-button,
+  .insp-body::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  .sidebar-inner::-webkit-scrollbar-thumb,
+  .insp-body::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    min-height: 28px;
+    transition: background-color 0.22s var(--ease-apple), border-width 0.14s var(--ease-apple);
+  }
+  .sidebar-inner:hover::-webkit-scrollbar-thumb,
+  .sidebar-inner.is-scrolling::-webkit-scrollbar-thumb,
+  .insp-body:hover::-webkit-scrollbar-thumb,
+  .insp-body.is-scrolling::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.22);
+  }
+  .sidebar-inner::-webkit-scrollbar-thumb:hover,
+  .insp-body::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(255, 255, 255, 0.44);
+    border-width: 1px;
+  }
+  .sidebar-inner::-webkit-scrollbar-thumb:active,
+  .insp-body::-webkit-scrollbar-thumb:active {
+    background-color: rgba(255, 255, 255, 0.58);
+    border-width: 1px;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .sidebar-inner,
+    .insp-body {
+      scrollbar-width: thin;
+      scrollbar-color: transparent transparent;
+    }
+    .sidebar-inner:hover,
+    .sidebar-inner.is-scrolling,
+    .insp-body:hover,
+    .insp-body.is-scrolling {
+      scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+    }
+  }
+
   @media (max-width: 899px) {
     .app,
     .app.sidebar-closed,
@@ -1417,6 +1508,7 @@
     .edge-particle { display: none; }
     .edge-line.running, .pill-live::before, .wf-dot.running, .topbar-progress-fill.running { animation: none !important; }
     .node-card, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .port-layer, .topbar-progress-fill { transition: none !important; }
+    .sidebar-inner::-webkit-scrollbar-thumb, .insp-body::-webkit-scrollbar-thumb { transition: none !important; }
   }
 </style>
 </head>
@@ -4028,6 +4120,51 @@ function checkUpdateStatus(retries = 1) {
     .catch(() => {});
 }
 checkUpdateStatus(1);
+
+function setupAppleScrollContainers() {
+  const containers = document.querySelectorAll('.sidebar-inner, .insp-body');
+  if (!containers.length) return;
+
+  const syncScrollEdges = (el) => {
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const hasOverflow = maxScroll > 2;
+    el.classList.toggle('can-scroll-up', hasOverflow && el.scrollTop > 4);
+    el.classList.toggle('can-scroll-down', hasOverflow && el.scrollTop < maxScroll - 4);
+  };
+
+  containers.forEach((el) => {
+    let hideTimer = 0;
+    let rafId = 0;
+    const scheduleSync = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        syncScrollEdges(el);
+      });
+    };
+
+    el.addEventListener('scroll', () => {
+      el.classList.add('is-scrolling');
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
+        el.classList.remove('is-scrolling');
+      }, 900);
+      syncScrollEdges(el);
+    }, { passive: true });
+
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(scheduleSync);
+      ro.observe(el);
+      Array.from(el.children).forEach((child) => ro.observe(child));
+    }
+    if (typeof MutationObserver === 'function') {
+      const mo = new MutationObserver(scheduleSync);
+      mo.observe(el, { childList: true, subtree: true });
+    }
+    scheduleSync();
+  });
+}
+setupAppleScrollContainers();
 </script>
 </body>
 </html>
