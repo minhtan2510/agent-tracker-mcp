@@ -963,13 +963,20 @@
     width: 24px;
     height: 24px;
     padding: 0;
-    border: 1.5px solid var(--separator-strong);
+    border: 2px solid rgba(240, 242, 248, 0.24);
     background: #1b1e28;
-    color: var(--label-2);
+    background-clip: padding-box;
+    color: var(--label);
     border-radius: 50%;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
     cursor: pointer;
+    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
     transition:
+      width 0.16s var(--ease-apple),
+      height 0.16s var(--ease-apple),
       background-color 0.14s var(--ease-apple),
       border-color 0.14s var(--ease-apple),
       color 0.14s var(--ease-apple),
@@ -978,16 +985,16 @@
   .step-toggle-btn::after {
     content: "";
     position: absolute;
-    inset: -6px;
+    inset: -9px;
     border-radius: 50%;
   }
   .wing-right .step-toggle-btn { left: 100%; }
   .wing-left .step-toggle-btn { left: 0%; }
   .step-toggle-btn:hover {
     background: var(--bg-cell-hover);
-    border-color: rgba(255, 255, 255, 0.32);
+    border-color: rgba(255, 255, 255, 0.45);
     color: var(--label);
-    transform: translate(-50%, -50%) scale(1.12);
+    transform: translate(-50%, -50%) scale(1.14);
   }
   .step-toggle-btn:active {
     transform: translate(-50%, -50%) scale(0.94);
@@ -996,39 +1003,88 @@
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
-  .step-toggle-chevron {
-    width: 12px;
-    height: 12px;
-    display: block;
-    transition: transform 0.18s var(--ease-apple);
+  .port-layer {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    transition: opacity 0.14s ease, transform 0.16s var(--ease-apple);
   }
+  .port-num-val {
+    display: block;
+    line-height: 1;
+    text-box: trim-both cap alphabetic;
+    font-variant-numeric: tabular-nums;
+  }
+  .port-plus svg,
+  .port-minus svg {
+    width: 11px;
+    height: 11px;
+    display: block;
+  }
+  .step-toggle-btn .port-num { opacity: 1; transform: scale(1); }
+  .step-toggle-btn .port-plus { opacity: 0; transform: scale(0.6); }
+  .step-toggle-btn .port-minus { opacity: 0; transform: scale(0.5); }
+  .step-toggle-btn:not(.expanded):hover .port-num { opacity: 0; transform: scale(0.6); }
+  .step-toggle-btn:not(.expanded):hover .port-plus { opacity: 1; transform: scale(1); }
   .step-toggle-btn.expanded {
-    background: var(--bg-root-head);
-    border-color: rgba(64, 156, 255, 0.48);
+    width: 14px;
+    height: 14px;
+    background: #0e1016;
+    border-color: rgba(64, 156, 255, 0.65);
     color: var(--accent-text);
   }
-  .step-toggle-btn.expanded .step-toggle-chevron {
-    transform: rotate(180deg);
+  .step-toggle-btn.expanded .port-num { opacity: 0; transform: scale(0.4); }
+  .step-toggle-btn.expanded:hover {
+    width: 22px;
+    height: 22px;
+    transform: translate(-50%, -50%) scale(1.06);
   }
+  .step-toggle-btn.expanded:hover .port-minus { opacity: 1; transform: scale(1); }
   .node-step-card.status-running .step-toggle-btn {
-    border-color: rgba(245, 158, 11, 0.55);
+    border-color: rgba(245, 158, 11, 0.72);
+    color: #fbbf24;
+    background: #231e16;
+  }
+  .node-step-card.status-running .step-toggle-btn.expanded {
+    background: #141210;
+    border-color: #f59e0b;
     color: #f59e0b;
   }
-  .node-step-card.status-running .step-toggle-btn.expanded,
   .node-step-card.status-running .step-toggle-btn:hover {
     background: #262119;
-    border-color: rgba(245, 158, 11, 0.78);
-    color: #f59e0b;
+    border-color: rgba(245, 158, 11, 0.90);
+    color: #fbbf24;
+  }
+  .node-step-card.status-done .step-toggle-btn {
+    border-color: rgba(50, 199, 89, 0.48);
+    color: #4bd86b;
+    background: #142018;
   }
   .node-step-card.status-done .step-toggle-btn.expanded {
-    background: #16231b;
-    border-color: rgba(50, 199, 89, 0.45);
+    background: #0f1612;
+    border-color: rgba(50, 199, 89, 0.78);
     color: #4bd86b;
   }
+  .node-step-card.status-done .step-toggle-btn:hover {
+    background: #17271c;
+    border-color: rgba(50, 199, 89, 0.85);
+    color: #4bd86b;
+  }
+  .node-step-card.status-error .step-toggle-btn {
+    border-color: rgba(239, 68, 68, 0.68);
+    color: #f87171;
+    background: #251518;
+  }
   .node-step-card.status-error .step-toggle-btn.expanded {
-    background: #271619;
-    border-color: rgba(239, 68, 68, 0.65);
+    background: #171012;
+    border-color: #ef4444;
     color: #ef4444;
+  }
+  .node-step-card.status-error .step-toggle-btn:hover {
+    background: #2b161a;
+    border-color: rgba(239, 68, 68, 0.90);
+    color: #f87171;
   }
   .action-count-pill {
     font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -1360,7 +1416,7 @@
   @media (prefers-reduced-motion: reduce) {
     .edge-particle { display: none; }
     .edge-line.running, .pill-live::before, .wf-dot.running, .topbar-progress-fill.running { animation: none !important; }
-    .node-card, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .step-toggle-chevron, .topbar-progress-fill { transition: none !important; }
+    .node-card, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .port-layer, .topbar-progress-fill { transition: none !important; }
   }
 </style>
 </head>
@@ -3281,9 +3337,8 @@ function mountGraph(nodes, wfId = null) {
     } else {
       const actionClass = a.activeAction ? `act-${a.activeAction}` : 'act-idle';
       const actionText = (a.activeAction ? a.activeAction : 'READ').toUpperCase();
-      const chevronPath = a.side === 'left' ? 'M7.5 2.5L4 6L7.5 9.5' : 'M4.5 2.5L8 6L4.5 9.5';
       const toggleBtnMarkup = (isStep && a.actionCount > 0)
-        ? `<button type="button" class="step-toggle-btn" aria-expanded="false" aria-label=""><svg class="step-toggle-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${chevronPath}"/></svg></button>`
+        ? `<button type="button" class="step-toggle-btn" aria-expanded="false" aria-label=""><span class="port-layer port-num"><span class="port-num-val">${escapeHtml(String(a.actionCount))}</span></span><span class="port-layer port-plus" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="2.5" y1="6" x2="9.5" y2="6"/><line x1="6" y1="2.5" x2="6" y2="9.5"/></svg></span><span class="port-layer port-minus" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="2.5" y1="6" x2="9.5" y2="6"/></svg></span></button>`
         : '';
       const stepLineMarkup = a.stepTitle
         ? `<div class="node-step" title="${escapeHtml(a.stepTitle)}">${escapeHtml(a.stepTitle)}</div>`
@@ -3478,7 +3533,7 @@ function mountGraph(nodes, wfId = null) {
     const pSp = nodeSprings.get(meta.parent);
 
     const pPort = pSp.el.querySelector('.step-toggle-btn');
-    const portOutset = pPort ? Math.round(pPort.offsetWidth / 2) : 0;
+    const portOutset = pPort ? (pPort.classList.contains('expanded') ? 7 : 12) : 0;
     const pts = computeEdgeBezierPoints(
       { x: pSp.x.v, y: pSp.y.v, w: pSp.w, h: pSp.h },
       { x: sp.x.v, y: sp.y.v, w: sp.w, h: sp.h },
