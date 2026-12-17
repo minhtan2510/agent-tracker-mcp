@@ -21,6 +21,7 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_DISPLAY_HOST = "agent-tracker.localhost"
 DEFAULT_PORT = 8765
 DEFAULT_SSE_HEARTBEAT = 15.0
+MAX_POST_BODY_BYTES = 2 * 1024 * 1024
 GITHUB_COMMIT_API = "https://api.github.com/repos/minhtan2510/agent-tracker-mcp/commits/main"
 UPDATE_COMMAND = "uv cache clean --force agent-tracker-mcp"
 
@@ -56,6 +57,17 @@ def get_config_from_env() -> tuple[str, int, float]:
     return host, port, heartbeat
 
 
+def get_dashboard_url() -> str:
+    """Return the configured user-facing dashboard URL."""
+    display_host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or DEFAULT_DISPLAY_HOST
+    raw_port = os.environ.get("AGENT_TRACKER_PORT", str(DEFAULT_PORT)).strip()
+    try:
+        port = int(raw_port)
+    except ValueError:
+        port = DEFAULT_PORT
+    return f"http://{display_host}:{port}"
+
+
 class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
     """ThreadingHTTPServer configured for fast restart and non-blocking daemon threads."""
 
@@ -88,7 +100,7 @@ class TrackerRuntime:
         self._lifecycle_lock = threading.Lock()
         self._clients_lock = threading.Lock()
         self._update_lock = threading.Lock()
-        self._sse_clients: list[queue.Queue[str]] = []
+        self._sse_clients: list[queue.Queue[str | None]] = []
         self._stop_event = threading.Event()
 
         self._server: _ReusableThreadingHTTPServer | None = None
@@ -340,7 +352,7 @@ class TrackerRuntime:
                     self.send_header("Connection", "keep-alive")
                     self.end_headers()
 
-                    client_q: queue.Queue[str] = queue.Queue(maxsize=64)
+                    client_q: queue.Queue[str | None] = queue.Queue(maxsize=64)
                     with runtime._clients_lock:
                         runtime._sse_clients.append(client_q)
                     try:
@@ -351,9 +363,13 @@ class TrackerRuntime:
                         while not runtime._stop_event.is_set():
                             try:
                                 data = client_q.get(timeout=runtime.sse_heartbeat)
+                                if data is None:
+                                    break
                                 self.wfile.write(f"data: {data}\n\n".encode("utf-8"))
                                 self.wfile.flush()
                             except queue.Empty:
+                                if runtime._stop_event.is_set():
+                                    break
                                 self.wfile.write(b": ping\n\n")
                                 self.wfile.flush()
                     except (BrokenPipeError, ConnectionResetError, OSError):
@@ -375,6 +391,12 @@ class TrackerRuntime:
                     content_length = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
                     self._send_json(400, {"ok": False, "error": "Invalid Content-Length"})
+                    return
+                if content_length < 0:
+                    self._send_json(400, {"ok": False, "error": "Invalid Content-Length"})
+                    return
+                if content_length > MAX_POST_BODY_BYTES:
+                    self._send_json(413, {"ok": False, "error": "Request body too large"})
                     return
 
                 raw_body = self.rfile.read(content_length)
@@ -446,6 +468,17 @@ class TrackerRuntime:
         """Stop the Hub server and close all active SSE connections."""
         with self._lifecycle_lock:
             self._stop_event.set()
+            with self._clients_lock:
+                for client_q in self._sse_clients:
+                    try:
+                        client_q.put_nowait(None)
+                    except queue.Full:
+                        try:
+                            client_q.get_nowait()
+                            client_q.put_nowait(None)
+                        except (queue.Empty, queue.Full):
+                            pass
+                self._sse_clients.clear()
             if self._server is not None:
                 self._server.shutdown()
                 self._server.server_close()
@@ -453,8 +486,6 @@ class TrackerRuntime:
             if self._server_thread is not None:
                 self._server_thread.join(timeout=2.0)
                 self._server_thread = None
-            with self._clients_lock:
-                self._sse_clients.clear()
             self._is_hub = False
 
     def _post_rpc_to_hub(self, action: str, params: dict[str, Any]) -> Any:

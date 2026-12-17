@@ -350,11 +350,21 @@ class WorkflowStore:
 
             step = steps[step_index - 1]
             prev_status = step["status"]
+            default_agent = workflow.get("default_agent", DEFAULT_AGENT_NAME)
+            target_agent = (
+                self._resolve_agent_name_unlocked(workflow, agent_name)
+                if agent_name
+                else step["agent"]
+            )
 
             if status == "running":
-                # Auto-complete earlier running or skipped-over pending steps so callers advance cleanly.
+                # Auto-complete earlier steps for the same agent or default root agent so
+                # distinct subagents can run concurrently without prematurely closing each other.
                 for prev_step in steps[: step_index - 1]:
-                    if prev_step["status"] in ("running", "pending"):
+                    if prev_step["status"] in ("running", "pending") and prev_step["agent"] in (
+                        target_agent,
+                        default_agent,
+                    ):
                         _close_step(prev_step, "done", now_ts, now_str)
                         prev_agent = workflow.get("agents", {}).get(prev_step["agent"])
                         if prev_agent is not None and prev_agent.get("status") == "running":
@@ -478,6 +488,16 @@ class WorkflowStore:
             steps.insert(insert_pos, new_step)
             for idx, step in enumerate(steps):
                 step["id"] = idx + 1
+
+            inserted_id = new_step["id"]
+            for act in workflow.get("file_activities", []):
+                step_id = act.get("step_id")
+                if step_id is not None and step_id >= inserted_id:
+                    act["step_id"] = step_id + 1
+            for agent_rec in workflow.get("agents", {}).values():
+                cur_step_id = agent_rec.get("current_step_id")
+                if cur_step_id is not None and cur_step_id >= inserted_id:
+                    agent_rec["current_step_id"] = cur_step_id + 1
 
             workflow["updated_at"] = now_str
             self._ensure_agent_unlocked(workflow, agent, ts=now_str)

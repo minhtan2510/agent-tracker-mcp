@@ -8,7 +8,7 @@ import threading
 import webbrowser
 from mcp.server.mcpserver import Context, MCPServer
 
-from agent_tracker_mcp.server import DEFAULT_DISPLAY_HOST, DEFAULT_PORT, TrackerRuntime
+from agent_tracker_mcp.server import TrackerRuntime, get_dashboard_url
 from agent_tracker_mcp.state import (
     DEFAULT_AGENT_NAME,
     VALID_FILE_ACTIONS,
@@ -135,7 +135,7 @@ def update_step(
     if s not in VALID_STEP_STATUSES:
         return f"err: s must be one of {VALID_STEP_STATUSES}"
 
-    if f.strip() and a.strip():
+    if a.strip():
         normalized_action = a.strip().lower()
         if normalized_action not in VALID_FILE_ACTIONS:
             return f"err: a must be one of {VALID_FILE_ACTIONS}"
@@ -308,13 +308,7 @@ def main() -> None:
 
 def open_ui() -> None:
     """Open the Agent Tracker dashboard in the default web browser."""
-    host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or DEFAULT_DISPLAY_HOST
-    raw_port = os.environ.get("AGENT_TRACKER_PORT", str(DEFAULT_PORT)).strip()
-    try:
-        port = int(raw_port)
-    except ValueError:
-        port = DEFAULT_PORT
-    url = f"http://{host}:{port}"
+    url = get_dashboard_url()
     print(f"Opening Agent Tracker Dashboard: {url}")
     webbrowser.open(url)
 

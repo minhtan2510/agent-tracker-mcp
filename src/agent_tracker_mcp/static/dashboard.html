@@ -201,7 +201,7 @@
   }
   .conv-header:hover {
     background: var(--bg-cell);
-    color: var(--label-1);
+    color: var(--label);
   }
   .conv-header:focus-visible {
     outline: 2px solid var(--accent);
@@ -764,19 +764,6 @@
   .pod-icon svg { width: 16px; height: 16px; stroke-width: 1.6; }
   .node-root-card .pod-icon svg { width: 18px; height: 18px; }
 
-  .node-head { display: flex; align-items: center; gap: 10px; }
-  .node-icon {
-    width: 32px;
-    height: 32px;
-    border-radius: var(--r-inner);
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    background: var(--bg-cell);
-    color: var(--label-2);
-  }
-  .node-icon svg { width: 16px; height: 16px; stroke-width: 1.8; }
-
   .node-title-wrap {
     flex: 1;
     min-width: 0;
@@ -806,7 +793,6 @@
     font-size: 15px;
     font-weight: 600;
   }
-  .node-role { font-size: 11.5px; line-height: 1.25; color: var(--label-3); }
   .sub-tag { font-size: 11.5px; font-weight: 500; line-height: 1.25; color: var(--sub-text); }
   .node-root-card .sub-tag { color: var(--label-2); }
 
@@ -828,16 +814,6 @@
     pointer-events: none;
     transition: rx 0.32s var(--ease-apple), ry 0.32s var(--ease-apple), cx 0.32s var(--ease-apple), cy 0.32s var(--ease-apple);
   }
-  @media (prefers-reduced-motion: reduce) {
-    .node-card, .guide-ring, .edge-line, .edge-particle, .step-file-slot { transition: none !important; }
-    .node-card.node-entering, .graph-stage.stage-switching, .insp-body.insp-switching { animation: none !important; }
-    .node-card.node-step-card.status-running {
-      animation: none !important;
-      border-color: var(--orange-border);
-      background-image: none;
-    }
-  }
-
   /* Step Ticket Card (248px quiet graphite, 2px crisp border, no vertical bar) */
   .node-card.node-step-card {
     width: 248px;
@@ -1077,11 +1053,6 @@
     padding: 1px 5px;
     flex-shrink: 0;
   }
-  .step-num-badge {
-    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 12px;
-    font-weight: 700;
-  }
   .insp-step-meta {
     display: flex;
     flex-direction: column;
@@ -1099,7 +1070,7 @@
   .insp-link-btn {
     border: 1px solid var(--separator-strong);
     background: var(--bg-cell);
-    color: var(--label-1);
+    color: var(--label);
     border-radius: 6px;
     padding: 3px 9px;
     font-size: 12px;
@@ -1185,7 +1156,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .file-name.muted { color: var(--label-3); }
 
   /* Right Inspector Panel */
   .inspector {
@@ -1502,7 +1472,13 @@
   @media (prefers-reduced-motion: reduce) {
     .edge-particle { display: none; }
     .edge-line.running, .pill-live::before, .topbar-progress-fill.running { animation: none !important; }
-    .node-card, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .port-layer, .topbar-progress-fill { transition: none !important; }
+    .node-card.node-entering, .graph-stage.stage-switching, .insp-body.insp-switching { animation: none !important; }
+    .node-card.node-step-card.status-running {
+      animation: none !important;
+      border-color: var(--orange-border);
+      background-image: none;
+    }
+    .node-card, .guide-ring, .edge-line, .edge-particle, .step-file-slot, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .port-layer, .topbar-progress-fill { transition: none !important; }
     .sidebar-inner::-webkit-scrollbar-thumb, .insp-body::-webkit-scrollbar-thumb { transition: none !important; }
   }
 </style>
@@ -1643,10 +1619,7 @@ const ICONS = {
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>',
-  alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg>',
-  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
-  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
-  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>'
+  alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg>'
 };
 
 const ROOT_W = 280;
@@ -1655,7 +1628,6 @@ const STEP_W = 248;
 const ACTION_W = 216;
 const MAX_ACTION_CARDS_PER_STEP = 5;
 const NODE_H_EST = 158;
-const ACTION_H_EST = 96;
 const COL_GAP_X = 88;
 const ROW_GAP_Y = 24;
 const PAD_X = 48;
@@ -1701,6 +1673,7 @@ let lastInspectorSelectionKey = null;
 let lastFocusedNodeSignature = null;
 let recentSelectionFocus = null;
 let lastMountedGraphSignature = null;
+let lastInspectorFeedSignature = null;
 let lastRenderedNodes = [];
 const reducedMotionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -1997,9 +1970,7 @@ function buildAgentGraph(wf) {
     }
   });
 
-  const stepsWithActivitiesCount = Array.from(stepActivitiesMap.keys()).length;
-
-  // Create step nodes branching from their owning agent
+  // Group deduplicated file/research activities per step
   const stepNodes = [];
   const stepMap = new Map();
   const actionNodes = [];
@@ -2019,7 +1990,7 @@ function buildAgentGraph(wf) {
     const matchingFiles = stepFile
       ? ownerFiles.filter(f => f.file_path === stepFile)
       : [];
-    const stepFiles = dedupList.length ? dedupList : (matchingFiles.length ? matchingFiles : ownerFiles);
+    const stepFiles = dedupList.length ? dedupList : matchingFiles;
 
     const expandKey = `${wf.id}::step-${s.id}`;
     const hasRunningStep = rawSteps.some(st => st.status === 'running');
@@ -2444,12 +2415,7 @@ function computeRenderedCardsBounds() {
   };
 }
 
-function focusWorkflowOverview(animate = true) {
-  const bounds = computeRenderedCardsBounds();
-  if (!bounds) {
-    fitView(false, animate);
-    return;
-  }
+function fitCameraToBounds(bounds, durationMs = 280) {
   const cw = canvasArea.clientWidth;
   const ch = canvasArea.clientHeight;
   const rawScale = Math.min(1, (cw - 64) / bounds.w, (ch - 104) / bounds.h);
@@ -2458,7 +2424,16 @@ function focusWorkflowOverview(animate = true) {
   const cy = bounds.minY + bounds.h / 2;
   const nextPanX = cw / 2 - cx * nextZoom;
   const nextPanY = (ch - 32) / 2 - cy * nextZoom;
-  animateCameraTo(nextPanX, nextPanY, nextZoom, animate ? 340 : 0);
+  animateCameraTo(nextPanX, nextPanY, nextZoom, durationMs);
+}
+
+function focusWorkflowOverview(animate = true) {
+  const bounds = computeRenderedCardsBounds();
+  if (!bounds) {
+    fitView(false, animate);
+    return;
+  }
+  fitCameraToBounds(bounds, animate ? 340 : 0);
 }
 
 function syncFollowCamera({ animate = true, force = false } = {}) {
@@ -2637,6 +2612,11 @@ function fitView(userInitiated = false, animate = Boolean(userInitiated)) {
   if (userInitiated) {
     recentSelectionFocus = null;
     pauseFollowTemporarily();
+  }
+  const bounds = computeRenderedCardsBounds();
+  if (bounds) {
+    fitCameraToBounds(bounds, animate ? 280 : 0);
+    return;
   }
   const { cw, ch, stageW, stageH, scale } = computeFitScale();
   const nextZoom = Math.max(MIN_ZOOM, +scale.toFixed(2));
@@ -3068,14 +3048,6 @@ function updateTopbarMeta(wf, agentCount) {
 }
 
 let lastMountedWorkflowId = null;
-
-function stopEdgeSync() {
-  if (edgeSyncRafId !== null) {
-    cancelAnimationFrame(edgeSyncRafId);
-    edgeSyncRafId = null;
-  }
-  edgeSyncDeadline = 0;
-}
 
 function triggerStageCrossFade() {
   if (prefersReducedMotion()) return;
@@ -3820,8 +3792,23 @@ function selectNodeById(nodeId) {
 function setLogScope(scope) {
   logScope = scope;
   const wf = getSelectedWorkflow();
-  renderInspector(buildAgentGraph(wf), wf);
+  const nodes = lastRenderedNodes.length ? lastRenderedNodes : buildAgentGraph(wf);
+  syncNodeLogsFromWorkflow(nodes, wf);
+  renderInspector(nodes, wf);
 }
+
+function setupInspectorEvents() {
+  const bodyEl = document.getElementById('insp-body');
+  if (!bodyEl || bodyEl.dataset.delegatedBound === '1') return;
+  bodyEl.dataset.delegatedBound = '1';
+  bodyEl.addEventListener('click', (e) => {
+    const target = e.target.closest('[data-select-node]');
+    if (!target) return;
+    const nodeId = target.getAttribute('data-select-node');
+    if (nodeId) selectNodeById(nodeId);
+  });
+}
+setupInspectorEvents();
 
 function renderInspector(nodes, wf) {
   const inspNameEl = document.getElementById('insp-name');
@@ -3834,12 +3821,18 @@ function renderInspector(nodes, wf) {
     inspStatusEl.style.background = 'var(--bg-cell)';
     inspStatusEl.style.color = 'var(--label-3)';
     triggerInspectorMicroFade(bodyEl, 'empty');
-    bodyEl.innerHTML = '<div class="grouped-empty">Chưa có dữ liệu agent.</div>';
+    const emptyHtml = '<div class="grouped-empty">Chưa có dữ liệu agent.</div>';
+    if (bodyEl.dataset.inspHtml !== emptyHtml) {
+      bodyEl.innerHTML = emptyHtml;
+      bodyEl.dataset.inspHtml = emptyHtml;
+    }
     return;
   }
 
   const a = nodes.find(x => x.id === selectedAgentId) || nodes[0];
-  triggerInspectorMicroFade(bodyEl, `${wf.id}::${a.id}`);
+  const selectionKey = `${wf.id}::${a.id}`;
+  const isSameSelection = selectionKey === lastInspectorSelectionKey;
+  triggerInspectorMicroFade(bodyEl, selectionKey);
   const defaultAgent = wf.default_agent || 'Main Agent';
   const isStep = a.nodeType === 'step';
   const isAction = a.nodeType === 'action';
@@ -3878,11 +3871,11 @@ function renderInspector(nodes, wf) {
           <div class="insp-step-meta">
             <div class="insp-meta-row">
               <span class="insp-meta-key">Bước cha</span>
-              <button type="button" class="insp-link-btn" onclick="selectNodeById('${escapeHtml(a.parentStepId)}')">Step ${escapeHtml(a.steps[0].id)}</button>
+              <button type="button" class="insp-link-btn" data-select-node="${escapeHtml(a.parentStepId)}">Step ${escapeHtml(a.steps[0].id)}</button>
             </div>
             <div class="insp-meta-row">
               <span class="insp-meta-key">Agent thực thi</span>
-              <button type="button" class="insp-link-btn" onclick="selectNodeById('${escapeHtml(a.ownerAgent)}')">${escapeHtml(formatAgentDisplayName(a.ownerAgent, a.ownerAgent === defaultAgent))}</button>
+              <button type="button" class="insp-link-btn" data-select-node="${escapeHtml(a.ownerAgent)}">${escapeHtml(formatAgentDisplayName(a.ownerAgent, a.ownerAgent === defaultAgent))}</button>
             </div>
             ${a.ts ? `
             <div class="insp-meta-row">
@@ -3909,7 +3902,7 @@ function renderInspector(nodes, wf) {
           <div class="insp-step-meta">
             <div class="insp-meta-row">
               <span class="insp-meta-key">Agent thực thi</span>
-              <button type="button" class="insp-link-btn" onclick="selectNodeById('${escapeHtml(a.ownerAgent)}')">${escapeHtml(formatAgentDisplayName(a.ownerAgent, a.ownerAgent === defaultAgent))}</button>
+              <button type="button" class="insp-link-btn" data-select-node="${escapeHtml(a.ownerAgent)}">${escapeHtml(formatAgentDisplayName(a.ownerAgent, a.ownerAgent === defaultAgent))}</button>
             </div>
             <div class="insp-meta-row">
               <span class="insp-meta-key">Thời gian</span>
@@ -3918,7 +3911,7 @@ function renderInspector(nodes, wf) {
             ${a.activeFile && !a.files.length ? `
             <div class="insp-meta-row">
               <span class="insp-meta-key">Tệp / mục tiêu</span>
-              <span class="mono" style="color:var(--label-1)">${escapeHtml(basename(a.activeFile))}</span>
+              <span class="mono" style="color:var(--label)">${escapeHtml(basename(a.activeFile))}</span>
             </div>` : ''}
             ${a.detail ? `<div class="insp-step-detail">${escapeHtml(a.detail)}</div>` : ''}
           </div>
@@ -3933,7 +3926,7 @@ function renderInspector(nodes, wf) {
         <div class="grouped-list">${
           a.steps.length
             ? a.steps.map(s => `
-                <div class="step-row clickable status-${escapeHtml(s.status)}" onclick="selectNodeById('step-${escapeHtml(s.id)}')">
+                <div class="step-row clickable status-${escapeHtml(s.status)}" data-select-node="step-${escapeHtml(s.id)}">
                   <div class="step-num-box mono">${escapeHtml(String(s.id).padStart(2, '0'))}</div>
                   <div class="step-title">
                     <div>${escapeHtml(s.title)}</div>
@@ -4010,12 +4003,33 @@ function renderInspector(nodes, wf) {
     </div>`
     : '';
 
-  bodyEl.innerHTML = `
+  const nextBodyHtml = `
     ${rootClientHtml}
     ${firstSectionHtml}
     ${filesSectionHtml}
     ${logsSectionHtml}
   `;
+  if (bodyEl.dataset.inspHtml !== nextBodyHtml) {
+    const prevScrollTop = isSameSelection ? bodyEl.scrollTop : 0;
+    bodyEl.innerHTML = nextBodyHtml;
+    bodyEl.dataset.inspHtml = nextBodyHtml;
+    bodyEl.scrollTop = prevScrollTop;
+  }
+}
+
+function syncNodeLogsFromWorkflow(nodes, wf) {
+  if (!wf || !nodes || !nodes.length) return;
+  const defaultAgent = wf.default_agent || 'Main Agent';
+  const logsByAgent = new Map();
+  (wf.logs || []).forEach((l) => {
+    const owner = l.agent || defaultAgent;
+    if (!logsByAgent.has(owner)) logsByAgent.set(owner, []);
+    logsByAgent.get(owner).push(l);
+  });
+  nodes.forEach((n) => {
+    const owner = n.nodeType === 'agent' ? n.id : (n.ownerAgent || defaultAgent);
+    n.logs = logsByAgent.get(owner) || [];
+  });
 }
 
 function computeGraphSignature(wf) {
@@ -4024,20 +4038,31 @@ function computeGraphSignature(wf) {
   stepExpandState.forEach((v, k) => {
     if (k.startsWith(`${wf.id}::`)) expandEntries.push(`${k}=${v ? 1 : 0}`);
   });
-  const stepSummary = (wf.steps || [])
-    .map(s => `${s.id}:${s.status}:${s.agent || ''}:${s.active_file || ''}:${s.detail || ''}`)
+  const agentSummary = Object.values(wf.agents || {})
+    .map(a => `${a.name}:${a.status || ''}:${a.active_file || ''}:${a.active_action || ''}:${a.parent || ''}`)
     .join('|');
+  const stepSummary = (wf.steps || [])
+    .map(s => `${s.id}:${s.status}:${s.agent || ''}:${s.active_file || ''}:${s.file_action || ''}:${s.detail || ''}`)
+    .join('|');
+  const acts = wf.file_activities || [];
+  const lastActId = acts.length ? (acts[acts.length - 1].id || acts.length) : '';
   return [
     wf.id,
     wf.status,
     wf.client_name || '',
-    wf.updated_at || '',
-    Object.keys(wf.agents || {}).length,
-    (wf.file_activities || []).length,
-    (wf.logs || []).length,
+    agentSummary,
+    acts.length,
+    lastActId,
     stepSummary,
     expandEntries.join(',')
   ].join('::');
+}
+
+function computeInspectorFeedSignature(wf) {
+  if (!wf) return 'empty';
+  const logs = wf.logs || [];
+  const lastLog = logs.length ? logs[logs.length - 1] : null;
+  return `${wf.id}::${logs.length}::${lastLog ? `${lastLog.ts}:${lastLog.message}` : ''}`;
 }
 
 function renderAll() {
@@ -4051,8 +4076,10 @@ function renderAll() {
   renderSidebar(currentSnapshot.workflows, wf ? wf.id : null);
 
   const nextSig = computeGraphSignature(wf);
+  const nextFeedSig = computeInspectorFeedSignature(wf);
   if (nextSig !== lastMountedGraphSignature) {
     lastMountedGraphSignature = nextSig;
+    lastInspectorFeedSignature = nextFeedSig;
     lastRenderedNodes = buildAgentGraph(wf);
     const agentCount = lastRenderedNodes.filter(n => n.nodeType === 'agent').length;
     updateTopbarMeta(wf, agentCount);
@@ -4061,6 +4088,11 @@ function renderAll() {
   } else {
     const agentCount = lastRenderedNodes.filter(n => n.nodeType === 'agent').length;
     updateTopbarMeta(wf, agentCount);
+    if (nextFeedSig !== lastInspectorFeedSignature) {
+      lastInspectorFeedSignature = nextFeedSig;
+      syncNodeLogsFromWorkflow(lastRenderedNodes, wf);
+      renderInspector(lastRenderedNodes, wf);
+    }
   }
 
   if (wf && hasFittedWorkflowId !== wf.id) {
@@ -4116,10 +4148,9 @@ setInterval(() => {
 }, 1000);
 
 window.addEventListener('resize', () => {
-  if (syncFollowCamera({ animate: false, force: true })) {
-    return;
+  if (followMode && !followManuallyDisabled) {
+    syncFollowCamera({ animate: false, force: true });
   }
-  fitView(false);
 });
 
 // Initial fetch + SSE live stream
@@ -4143,7 +4174,7 @@ evtSource.onerror = () => {
   connPillEl.classList.add('offline');
 };
 
-function checkUpdateStatus(retries = 1) {
+function checkUpdateStatus(retries = 3) {
   const wrap = document.getElementById('update-wrap');
   const pill = document.getElementById('update-pill');
   const popover = document.getElementById('update-popover');
@@ -4155,7 +4186,7 @@ function checkUpdateStatus(retries = 1) {
     .then(r => r.json())
     .then(info => {
       if (!info || !info.checked) {
-        if (retries > 0) setTimeout(() => checkUpdateStatus(retries - 1), 2500);
+        if (retries > 0) setTimeout(() => checkUpdateStatus(retries - 1), 1500);
         return;
       }
       if (!info.update_available) {
@@ -4204,7 +4235,7 @@ function checkUpdateStatus(retries = 1) {
     })
     .catch(() => {});
 }
-checkUpdateStatus(1);
+checkUpdateStatus(3);
 
 function setupAppleScrollContainers() {
   const containers = document.querySelectorAll('.sidebar-inner, .insp-body');

@@ -5,9 +5,13 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
+import shutil
+import subprocess
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.request
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -23,7 +27,7 @@ from agent_tracker_mcp.installer import (
     install_ui_launcher,
     main as installer_main,
 )
-from agent_tracker_mcp.server import TrackerRuntime
+from agent_tracker_mcp.server import MAX_POST_BODY_BYTES, TrackerRuntime
 from agent_tracker_mcp.state import WorkflowStore
 
 
@@ -70,6 +74,24 @@ class WorkflowStoreTests(unittest.TestCase):
         state = store.get_workflow_state(wf_id)
         self.assertEqual([s["title"] for s in state["steps"]], ["Step A", "Step B", "Step C", "Step D"])
         self.assertEqual([s["id"] for s in state["steps"]], [1, 2, 3, 4])
+
+    def test_add_step_shifts_activity_and_agent_step_ids(self) -> None:
+        store = WorkflowStore()
+        wf_id, _ = store.init_workflow("Insert Middle", ["Plan", "Implement"], "Main Agent")
+        store.update_step(wf_id, 1, "done", "Planned")
+        store.update_step(wf_id, 2, "running", "Coding", agent_name="Coder", parent_agent="Main Agent")
+        store.report_file_activity(wf_id, "Main Agent", "read", "README.md", step_index=1)
+        store.report_file_activity(wf_id, "Coder", "edit", "app.py", step_index=2)
+
+        inserted = store.add_step(wf_id, "Review Spec", agent_name="Reviewer", after_step=1)
+        self.assertEqual(inserted["id"], 2)
+
+        state = store.get_workflow_state(wf_id)
+        self.assertIsNotNone(state)
+        self.assertEqual([s["title"] for s in state["steps"]], ["Plan", "Review Spec", "Implement"])
+        self.assertEqual([act["step_id"] for act in state["file_activities"]], [1, 3])
+        self.assertEqual(state["agents"]["Coder"]["current_step_id"], 3)
+        self.assertEqual(state["agents"]["Main Agent"]["current_step_id"], 1)
 
     def test_log_event_and_finish_workflow(self) -> None:
         store = WorkflowStore()
@@ -248,6 +270,12 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertIn("Hoạt động (${a.files.length})", html)
         self.assertIn("step-row clickable status-", html)
         self.assertIn("insp-head-actions", html)
+        self.assertIn("fitCameraToBounds", html)
+        self.assertIn("data-select-node", html)
+        self.assertIn("computeInspectorFeedSignature", html)
+        self.assertIn("syncNodeLogsFromWorkflow", html)
+        self.assertNotIn("--label-1", html)
+        self.assertNotIn("stopEdgeSync", html)
         self.assertNotIn("File đang đọc / sửa", html)
         self.assertNotIn("wf-status-pill", html)
         self.assertNotIn("tag-pill", html)
@@ -287,23 +315,29 @@ class WorkflowStoreTests(unittest.TestCase):
 
     def test_auto_complete_prior_running_step_and_compact_state(self) -> None:
         store = WorkflowStore()
-        wf_id, _ = store.init_workflow("Auto Advance", ["Step 1", "Step 2", "Step 3"], "Main Agent")
+        wf_id, _ = store.init_workflow("Auto Advance", ["Step 1", "Step 2", "Step 3", "Step 4"], "Main Agent")
 
-        store.update_step(wf_id, 1, "running", "Working on 1", agent_name="WorkerA")
+        store.update_step(wf_id, 1, "running", "Root planning")
+        store.update_step(wf_id, 2, "running", "Working on 2", agent_name="WorkerA")
         act_auto = store.report_file_activity(wf_id, "WorkerA", "research", "OAuth2 PKCE", "Checking spec")
-        self.assertEqual(act_auto["step_id"], 1)
-        act_explicit = store.report_file_activity(wf_id, "WorkerA", "read", "spec.md", step_index=3)
-        self.assertEqual(act_explicit["step_id"], 3)
+        self.assertEqual(act_auto["step_id"], 2)
+        act_explicit = store.report_file_activity(wf_id, "WorkerA", "read", "spec.md", step_index=4)
+        self.assertEqual(act_explicit["step_id"], 4)
         time.sleep(0.01)
-        # Advancing to step 2 running must auto-complete step 1 and mark WorkerA done.
-        store.update_step(wf_id, 2, "running", "Working on 2", agent_name="WorkerB")
+        # Advancing to step 3 with WorkerB must auto-complete Main Agent's step 1,
+        # while WorkerA's concurrent step 2 remains running in parallel.
+        store.update_step(wf_id, 3, "running", "Working on 3", agent_name="WorkerB")
+        # Advancing WorkerB to step 4 must auto-complete WorkerB's own prior step 3.
+        store.update_step(wf_id, 4, "running", "Working on 4", agent_name="WorkerB")
 
         state = store.get_workflow_state(wf_id)
         self.assertIsNotNone(state)
         self.assertEqual(state["steps"][0]["status"], "done")
         self.assertIsNotNone(state["steps"][0]["duration_sec"])
         self.assertEqual(state["steps"][1]["status"], "running")
-        self.assertEqual(state["agents"]["WorkerA"]["status"], "done")
+        self.assertEqual(state["steps"][2]["status"], "done")
+        self.assertEqual(state["steps"][3]["status"], "running")
+        self.assertEqual(state["agents"]["WorkerA"]["status"], "running")
         self.assertEqual(state["agents"]["WorkerB"]["status"], "running")
 
         for i in range(8):
@@ -384,6 +418,7 @@ class WorkflowStoreTests(unittest.TestCase):
             first_wf_id = init_out.split()[1]
 
             self.assertEqual(mcp_mod.update_step(1, "running", d="Working", ag="Main Agent", f="a.py", a="read"), "ok")
+            self.assertTrue(mcp_mod.update_step(1, "running", a="invalid_action").startswith("err:"))
             self.assertEqual(
                 mcp_mod.report_file_activity("Main Agent", "edit", "a.py", d="Updated"),
                 "ok",
@@ -606,6 +641,218 @@ class TrackerRuntimeTests(unittest.TestCase):
             self.assertFalse(res_same["update_available"])
         finally:
             hub.shutdown()
+
+    def test_post_content_length_bounds_and_fast_sse_shutdown(self) -> None:
+        hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=10.0)
+        try:
+            self.assertTrue(hub.start())
+
+            req_neg = urllib.request.Request(
+                f"{hub._internal_url}/api/rpc",
+                data=b"",
+                headers={"Content-Type": "application/json", "Content-Length": "-5"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as neg_ctx:
+                urllib.request.urlopen(req_neg, timeout=3.0)
+            self.assertEqual(neg_ctx.exception.code, 400)
+            neg_ctx.exception.close()
+
+            req_huge = urllib.request.Request(
+                f"{hub._internal_url}/api/rpc",
+                data=b"{}",
+                headers={
+                    "Content-Type": "application/json",
+                    "Content-Length": str(MAX_POST_BODY_BYTES + 1),
+                },
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as huge_ctx:
+                urllib.request.urlopen(req_huge, timeout=3.0)
+            self.assertEqual(huge_ctx.exception.code, 413)
+            huge_ctx.exception.close()
+
+            with urllib.request.urlopen(f"{hub._internal_url}/events", timeout=3.0) as resp:
+                first_line = resp.readline().decode("utf-8")
+                self.assertTrue(first_line.startswith("data: "))
+                t0 = time.monotonic()
+                hub.shutdown()
+                elapsed = time.monotonic() - t0
+                self.assertLess(elapsed, 1.5)
+        finally:
+            hub.shutdown()
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js is required to execute dashboard JS tests")
+class DashboardScriptTests(unittest.TestCase):
+    """Runtime JS behavior tests executed directly against dashboard.html <script>."""
+
+    def test_dashboard_graph_signatures_and_step_files(self) -> None:
+        dashboard_path = (
+            Path(__file__).resolve().parent.parent
+            / "src"
+            / "agent_tracker_mcp"
+            / "static"
+            / "dashboard.html"
+        )
+        html = dashboard_path.read_text(encoding="utf-8")
+        match = re.search(r"<script>([\s\S]*)</script>", html)
+        self.assertIsNotNone(match)
+        script_src = match.group(1)
+
+        harness = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+const scriptSrc = fs.readFileSync(process.argv[1], 'utf8');
+
+function makeEl(id = '') {
+  const cls = new Set();
+  return {
+    id,
+    style: {},
+    dataset: {},
+    children: [],
+    scrollTop: 0,
+    scrollHeight: 100,
+    clientHeight: 100,
+    clientWidth: 1200,
+    offsetWidth: 248,
+    offsetHeight: 120,
+    textContent: '',
+    innerHTML: '',
+    hidden: false,
+    classList: {
+      add: (...a) => a.forEach(x => cls.add(x)),
+      remove: (...a) => a.forEach(x => cls.delete(x)),
+      toggle: (x, force) => {
+        if (force === undefined) { if (cls.has(x)) cls.delete(x); else cls.add(x); }
+        else if (force) cls.add(x); else cls.delete(x);
+      },
+      contains: (x) => cls.has(x),
+    },
+    setAttribute: () => {},
+    getAttribute: () => null,
+    appendChild: () => {},
+    remove: () => {},
+    addEventListener: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1200, height: 800 }),
+  };
+}
+
+const elCache = new Map();
+const getById = (id) => {
+  if (!elCache.has(id)) elCache.set(id, makeEl(id));
+  return elCache.get(id);
+};
+
+const sandbox = {
+  console,
+  Math,
+  Date,
+  Number,
+  String,
+  Boolean,
+  Array,
+  Object,
+  Map,
+  Set,
+  JSON,
+  Error,
+  Infinity,
+  NaN,
+  isFinite,
+  parseFloat,
+  performance: { now: () => 1000 },
+  matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+  localStorage: { getItem: () => null, setItem: () => {} },
+  requestAnimationFrame: () => 1,
+  cancelAnimationFrame: () => {},
+  setTimeout: () => 1,
+  clearTimeout: () => {},
+  setInterval: () => 1,
+  clearInterval: () => {},
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  fetch: () => Promise.resolve({ json: () => Promise.resolve({ checked: true, update_available: false }) }),
+  EventSource: function() { return {}; },
+  ResizeObserver: undefined,
+  MutationObserver: undefined,
+  document: {
+    getElementById: getById,
+    createElement: () => makeEl(),
+    createElementNS: () => makeEl(),
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    addEventListener: () => {},
+    activeElement: null,
+  },
+  window: null,
+};
+sandbox.window = sandbox;
+
+vm.runInNewContext(scriptSrc, sandbox);
+
+const wf = {
+  id: 'wf-1',
+  status: 'running',
+  default_agent: 'Main Agent',
+  client_name: 'antigravity',
+  updated_at: '10:00:00',
+  agents: {
+    'Main Agent': { name: 'Main Agent', parent: null, status: 'running', current_step_title: 'Step 1', current_detail: '', active_file: 'a.py', active_action: 'read' }
+  },
+  steps: [
+    { id: 1, agent: 'Main Agent', title: 'Read files', status: 'done', detail: 'Checked a.py', active_file: 'a.py', file_action: 'read', duration_sec: 1.2 },
+    { id: 2, agent: 'Main Agent', title: 'Pending step', status: 'pending', detail: 'Waiting...', active_file: '', file_action: '', duration_sec: null }
+  ],
+  file_activities: [
+    { id: 'act-1', ts: '10:00:00', agent: 'Main Agent', parent_agent: '', step_id: 1, action: 'read', file_path: 'a.py', detail: 'First read' },
+    { id: 'act-2', ts: '10:00:01', agent: 'Main Agent', parent_agent: '', step_id: 1, action: 'read', file_path: 'a.py', detail: 'Second read' }
+  ],
+  logs: [
+    { ts: '10:00:00', level: 'info', agent: 'Main Agent', message: 'Started' }
+  ]
+};
+
+const nodes = sandbox.buildAgentGraph(wf);
+const step1 = nodes.find(n => n.id === 'step-1');
+const step2 = nodes.find(n => n.id === 'step-2');
+assert.ok(step1, 'step-1 must exist');
+assert.ok(step2, 'step-2 must exist');
+assert.strictEqual(step1.files.length, 1, 'duplicate read in step-1 should deduplicate');
+assert.strictEqual(step1.files[0].count, 2, 'deduplicated activity count should be 2');
+assert.strictEqual(step2.files.length, 0, 'pending step-2 must not inherit step-1 ownerFiles');
+
+const sigBeforeLog = sandbox.computeGraphSignature(wf);
+const feedBeforeLog = sandbox.computeInspectorFeedSignature(wf);
+wf.updated_at = '10:00:05';
+wf.logs.push({ ts: '10:00:05', level: 'info', agent: 'Main Agent', message: 'Pure log line' });
+const sigAfterLog = sandbox.computeGraphSignature(wf);
+const feedAfterLog = sandbox.computeInspectorFeedSignature(wf);
+assert.strictEqual(sigAfterLog, sigBeforeLog, 'log_event alone must not change graph signature');
+assert.notStrictEqual(feedAfterLog, feedBeforeLog, 'log_event must change inspector feed signature');
+
+const pts = sandbox.computeEdgeBezierPoints({ x: 100, y: 100, w: 280, h: 120 }, { x: 468, y: 100, w: 248, h: 100 }, 'right', 0);
+assert.strictEqual(pts.x1, 380);
+assert.strictEqual(pts.x2, 468);
+assert.ok(sandbox.estHeight(step2) >= 64);
+"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            js_path = Path(tmpdir) / "dashboard_extracted.js"
+            js_path.write_text(script_src, encoding="utf-8")
+            proc = subprocess.run(
+                ["node", "-e", harness, str(js_path)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, f"Node JS harness failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}")
 
 
 class InstallerTests(unittest.TestCase):
