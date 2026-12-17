@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import queue
@@ -100,6 +101,8 @@ class TrackerRuntime:
         self._lifecycle_lock = threading.Lock()
         self._clients_lock = threading.Lock()
         self._update_lock = threading.Lock()
+        self._rpc_lock = threading.Lock()
+        self._rpc_conn: http.client.HTTPConnection | None = None
         self._sse_clients: list[queue.Queue[str | None]] = []
         self._stop_event = threading.Event()
 
@@ -205,13 +208,17 @@ class TrackerRuntime:
             daemon=True,
         ).start()
 
-    def broadcast_state(self) -> None:
-        """Push the latest workflow snapshot to connected SSE clients (skip if none)."""
+    def broadcast_state(self, workflow_id: str | None = None, *, delta: bool = False) -> None:
+        """Push the latest workflow snapshot or single-workflow delta to SSE clients."""
         with self._clients_lock:
             if not self._sse_clients:
                 return
             clients = list(self._sse_clients)
-        payload = self.store.get_snapshot_json()
+        payload = (
+            self.store.get_workflow_delta_json(workflow_id)
+            if delta
+            else self.store.get_snapshot_json()
+        )
         for client_q in clients:
             try:
                 client_q.put_nowait(payload)
@@ -302,7 +309,12 @@ class TrackerRuntime:
             raise ValueError(f"Unknown action '{action}'.")
 
         if action in _MUTATING_ACTIONS:
-            self.broadcast_state()
+            target_wf_id = (
+                result["workflow_id"]
+                if action == "init_workflow"
+                else pick(params, "workflow_id", "wf")
+            )
+            self.broadcast_state(workflow_id=target_wf_id, delta=True)
         return result
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
@@ -468,6 +480,10 @@ class TrackerRuntime:
         """Stop the Hub server and close all active SSE connections."""
         with self._lifecycle_lock:
             self._stop_event.set()
+            with self._rpc_lock:
+                if self._rpc_conn is not None:
+                    self._rpc_conn.close()
+                    self._rpc_conn = None
             with self._clients_lock:
                 for client_q in self._sse_clients:
                     try:
@@ -488,27 +504,47 @@ class TrackerRuntime:
                 self._server_thread = None
             self._is_hub = False
 
-    def _post_rpc_to_hub(self, action: str, params: dict[str, Any]) -> Any:
-        """Forward an RPC call to an existing Hub process over HTTP."""
-        url = f"{self._internal_url}/api/rpc"
-        body = json.dumps({"action": action, "params": params}, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=body,
-            headers={"Content-Type": "application/json; charset=utf-8"},
-            method="POST",
+    def _send_rpc_once(self, body: bytes) -> tuple[int, str]:
+        """Execute one POST /api/rpc over the cached persistent HTTP connection."""
+        if self._rpc_conn is None:
+            self._rpc_conn = http.client.HTTPConnection(self.host, self.port, timeout=5.0)
+        self._rpc_conn.request(
+            "POST",
+            "/api/rpc",
+            body=body,
+            headers={
+                "Content-Type": "application/json; charset=utf-8",
+                "Connection": "keep-alive",
+            },
         )
-        try:
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raw_err = exc.read().decode("utf-8", errors="replace")
-            try:
-                err_json = json.loads(raw_err)
-                raise RuntimeError(err_json.get("error", raw_err)) from exc
-            except json.JSONDecodeError as parse_exc:
-                raise RuntimeError(f"Hub HTTP {exc.code}: {raw_err}") from parse_exc
+        resp = self._rpc_conn.getresponse()
+        raw_resp = resp.read().decode("utf-8", errors="replace")
+        if resp.will_close:
+            self._rpc_conn.close()
+            self._rpc_conn = None
+        return resp.status, raw_resp
 
+    def _post_rpc_to_hub(self, action: str, params: dict[str, Any]) -> Any:
+        """Forward an RPC call to an existing Hub process using a persistent HTTP connection."""
+        body = json.dumps({"action": action, "params": params}, ensure_ascii=False).encode("utf-8")
+        with self._rpc_lock:
+            try:
+                status, raw_resp = self._send_rpc_once(body)
+            except (http.client.HTTPException, ConnectionError, OSError):
+                # Persistent keep-alive socket may have gone stale; reconnect once before failing over.
+                if self._rpc_conn is not None:
+                    self._rpc_conn.close()
+                    self._rpc_conn = None
+                status, raw_resp = self._send_rpc_once(body)
+
+        if status >= 400:
+            try:
+                err_json = json.loads(raw_resp)
+                raise RuntimeError(err_json.get("error", raw_resp))
+            except json.JSONDecodeError as parse_exc:
+                raise RuntimeError(f"Hub HTTP {status}: {raw_resp}") from parse_exc
+
+        resp_data = json.loads(raw_resp)
         if not resp_data.get("ok"):
             raise RuntimeError(resp_data.get("error", "Unknown RPC error"))
         return resp_data.get("result")
@@ -523,7 +559,7 @@ class TrackerRuntime:
 
         try:
             return self._post_rpc_to_hub(action, payload)
-        except (urllib.error.URLError, ConnectionError, OSError):
+        except (urllib.error.URLError, http.client.HTTPException, ConnectionError, OSError):
             # Hub may have exited; attempt to promote this process to Hub.
             if self.start():
                 return self._dispatch_local(action, payload)

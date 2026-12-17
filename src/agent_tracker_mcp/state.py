@@ -641,13 +641,15 @@ class WorkflowStore:
             target_id = workflow_id or self._active_workflow_id
             if not target_id or target_id not in self._workflows:
                 return None
-            summary = self._summarize_workflow(self._workflows[target_id])
+            source_wf = self._workflows[target_id]
+            sliced_wf = dict(source_wf)
             if max_logs is not None:
                 limit = max(0, int(max_logs))
-                summary["logs"] = summary["logs"][-limit:] if limit > 0 else []
+                sliced_wf["logs"] = source_wf["logs"][-limit:] if limit > 0 else []
             if max_activities is not None:
                 limit = max(0, int(max_activities))
-                summary["file_activities"] = summary["file_activities"][-limit:] if limit > 0 else []
+                sliced_wf["file_activities"] = source_wf["file_activities"][-limit:] if limit > 0 else []
+            summary = self._summarize_workflow(sliced_wf)
             if strip_internal_ts:
                 summary.pop("started_ts", None)
                 summary.pop("finished_ts", None)
@@ -673,5 +675,26 @@ class WorkflowStore:
                     self._summarize_workflow(wf, deepcopy_data=False)
                     for wf in self._workflows.values()
                 ],
+            }
+            return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+    def get_workflow_delta_json(self, workflow_id: str | None = None) -> str:
+        """Serialize a single-workflow delta payload directly under lock without deepcopy."""
+        with self._lock:
+            target_id = workflow_id or self._active_workflow_id
+            if not target_id or target_id not in self._workflows:
+                payload = {
+                    "active_workflow_id": self._active_workflow_id,
+                    "workflows": [
+                        self._summarize_workflow(wf, deepcopy_data=False)
+                        for wf in self._workflows.values()
+                    ],
+                }
+                return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            payload = {
+                "type": "workflow_delta",
+                "active_workflow_id": self._active_workflow_id,
+                "workflow_ids": list(self._workflows.keys()),
+                "workflow": self._summarize_workflow(self._workflows[target_id], deepcopy_data=False),
             }
             return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))

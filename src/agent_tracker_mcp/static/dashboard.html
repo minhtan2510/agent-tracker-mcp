@@ -619,6 +619,15 @@
     pointer-events: none;
     transition: opacity 0.16s var(--ease-apple);
   }
+  .edge-particle.css-motion {
+    offset-rotate: 0deg;
+    animation: edgeParticleMove 1.6s linear infinite;
+    will-change: offset-distance;
+  }
+  @keyframes edgeParticleMove {
+    from { offset-distance: 0%; }
+    to { offset-distance: 100%; }
+  }
   @keyframes pulseDot {
     0%, 100% { transform: scale(1); opacity: 1; }
     50% { transform: scale(1.38); opacity: 0.55; }
@@ -631,14 +640,9 @@
     0% { opacity: 0; transform: translateY(4px); }
     100% { opacity: 1; transform: translateY(0); }
   }
-  @property --trace-angle {
-    syntax: "<angle>";
-    initial-value: 0deg;
-    inherits: false;
-  }
   @keyframes borderTraceSpin {
-    from { --trace-angle: 0deg; }
-    to { --trace-angle: 360deg; }
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
   }
 
   /* Agent Node Cards (2D FLIP GPU spring during motion, static DOM left/top when settled for sharp zoomed text) */
@@ -825,19 +829,52 @@
   }
   .node-card.node-step-card.wing-right.has-branch-port { padding-right: 24px; }
   .node-card.node-step-card.wing-left.has-branch-port { padding-left: 24px; }
+  .node-card.node-step-card > .step-head,
+  .node-card.node-step-card > .node-step,
+  .node-card.node-step-card > .step-file-slot {
+    position: relative;
+    z-index: 1;
+  }
   .node-card.node-step-card.status-done { border-color: rgba(50, 199, 89, 0.36); }
   .node-card.node-step-card.status-running {
     border-color: transparent;
-    background-clip: padding-box, border-box;
-    background-origin: border-box;
-    background-image:
-      linear-gradient(#18171c, #18171c),
-      conic-gradient(from var(--trace-angle),
-        rgba(245, 158, 11, 0.22) 0deg,
-        rgba(245, 158, 11, 0.94) 54deg,
-        rgba(245, 158, 11, 0.22) 110deg,
-        rgba(245, 158, 11, 0.22) 360deg);
+    background: #18171c;
+  }
+  .step-trace-ring {
+    display: none;
+    position: absolute;
+    inset: -2px;
+    border-radius: 12px;
+    padding: 2px;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 0;
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+  }
+  .node-card.node-step-card.status-running > .step-trace-ring {
+    display: block;
+  }
+  .step-trace-ring::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 340px;
+    height: 340px;
+    margin-left: -170px;
+    margin-top: -170px;
+    background: conic-gradient(
+      from 0deg,
+      rgba(245, 158, 11, 0.22) 0deg,
+      rgba(245, 158, 11, 0.94) 54deg,
+      rgba(245, 158, 11, 0.22) 110deg,
+      rgba(245, 158, 11, 0.22) 360deg
+    );
     animation: borderTraceSpin 2.4s linear infinite;
+    will-change: transform;
   }
   .node-card.node-step-card.status-error { border-color: var(--red-border); background: #1a1518; }
   .node-card.node-step-card.status-pending { opacity: 0.68; border-color: rgba(240, 242, 248, 0.11); }
@@ -1470,13 +1507,14 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .edge-particle { display: none; }
-    .edge-line.running, .pill-live::before, .topbar-progress-fill.running { animation: none !important; }
+    .edge-particle { display: none; animation: none !important; }
+    .edge-line.running, .pill-live::before, .topbar-progress-fill.running, .step-trace-ring::before { animation: none !important; }
     .node-card.node-entering, .graph-stage.stage-switching, .insp-body.insp-switching { animation: none !important; }
     .node-card.node-step-card.status-running {
-      animation: none !important;
       border-color: var(--orange-border);
-      background-image: none;
+    }
+    .step-trace-ring {
+      display: none !important;
     }
     .node-card, .guide-ring, .edge-line, .edge-particle, .step-file-slot, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .port-layer, .topbar-progress-fill { transition: none !important; }
     .sidebar-inner::-webkit-scrollbar-thumb, .insp-body::-webkit-scrollbar-thumb { transition: none !important; }
@@ -1666,6 +1704,7 @@ const cameraSpring = {
 };
 const nodeSprings = new Map();
 let activeEdgeSpecs = [];
+const edgeSpecsByKey = new Map();
 let activeHubSpotEl = null;
 let activeHubRootId = null;
 let stageSwitchTimer = null;
@@ -1674,8 +1713,14 @@ let lastFocusedNodeSignature = null;
 let recentSelectionFocus = null;
 let lastMountedGraphSignature = null;
 let lastInspectorFeedSignature = null;
+let lastSidebarSignature = null;
+let lastTopbarMetaState = { title: null, sub: null, pct: null, cls: null };
 let lastRenderedNodes = [];
 const reducedMotionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
+const SUPPORTS_CSS_OFFSET_PATH =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('offset-path', 'path("M 0 0 L 1 1")');
 
 function prefersReducedMotion() {
   return reducedMotionMql.matches;
@@ -2927,7 +2972,18 @@ canvasArea.addEventListener('wheel', (e) => {
 
 const convOpenState = new Map();
 
+function computeSidebarSignature(workflows, activeId) {
+  if (!workflows || !workflows.length) return 'empty';
+  return `${activeId || ''}::` + workflows.map((wf) => (
+    `${wf.id}:${wf.task_title || ''}:${wf.status || ''}:${wf.completed_steps || 0}/${wf.total_steps || 0}:${wf.conversation_id || 'default'}:${wf.conversation_title || ''}`
+  )).join('|');
+}
+
 function renderSidebar(workflows, activeId) {
+  const nextSidebarSig = computeSidebarSignature(workflows, activeId);
+  if (nextSidebarSig === lastSidebarSignature) return;
+  lastSidebarSignature = nextSidebarSig;
+
   wfListEl.textContent = '';
   if (!workflows || !workflows.length) {
     const empty = document.createElement('div');
@@ -3026,25 +3082,53 @@ function renderSidebar(workflows, activeId) {
 
 function updateTopbarMeta(wf, agentCount) {
   if (!wf) {
-    wfTitleEl.textContent = 'Chưa có workflow nào';
-    wfSubEl.textContent = 'Chờ agent khởi tạo workflow qua MCP...';
-    wfProgressFillEl.style.width = '0%';
-    wfProgressFillEl.className = 'topbar-progress-fill';
+    if (lastTopbarMetaState.title !== 'Chưa có workflow nào') {
+      wfTitleEl.textContent = 'Chưa có workflow nào';
+      lastTopbarMetaState.title = 'Chưa có workflow nào';
+    }
+    const emptySub = 'Chờ agent khởi tạo workflow qua MCP...';
+    if (lastTopbarMetaState.sub !== emptySub) {
+      wfSubEl.textContent = emptySub;
+      lastTopbarMetaState.sub = emptySub;
+    }
+    if (lastTopbarMetaState.pct !== '0%') {
+      wfProgressFillEl.style.width = '0%';
+      lastTopbarMetaState.pct = '0%';
+    }
+    if (lastTopbarMetaState.cls !== 'topbar-progress-fill') {
+      wfProgressFillEl.className = 'topbar-progress-fill';
+      lastTopbarMetaState.cls = 'topbar-progress-fill';
+    }
     return;
   }
   const dur = formatDuration(computeLiveDuration(wf));
-  wfTitleEl.textContent = wf.task_title;
+  if (lastTopbarMetaState.title !== wf.task_title) {
+    wfTitleEl.textContent = wf.task_title;
+    lastTopbarMetaState.title = wf.task_title;
+  }
   const parts = [];
   if (agentCount > 1) parts.push(`${agentCount} agents`);
   parts.push(`${wf.completed_steps}/${wf.total_steps} bước`);
   if (wf.status === 'error') parts.push('Lỗi');
   if (dur && dur !== '—') parts.push(dur);
-  wfSubEl.textContent = parts.join(' · ');
+  const subText = parts.join(' · ');
+  if (lastTopbarMetaState.sub !== subText) {
+    wfSubEl.textContent = subText;
+    lastTopbarMetaState.sub = subText;
+  }
   const pct = (wf.status === 'error' || (wf.status === 'done' && wf.total_steps === 0))
     ? 100
     : (wf.total_steps > 0 ? Math.round((wf.completed_steps / wf.total_steps) * 100) : 0);
-  wfProgressFillEl.style.width = `${pct}%`;
-  wfProgressFillEl.className = `topbar-progress-fill ${wf.status || ''}`.trim();
+  const pctWidth = `${pct}%`;
+  if (lastTopbarMetaState.pct !== pctWidth) {
+    wfProgressFillEl.style.width = pctWidth;
+    lastTopbarMetaState.pct = pctWidth;
+  }
+  const nextCls = `topbar-progress-fill ${wf.status || ''}`.trim();
+  if (lastTopbarMetaState.cls !== nextCls) {
+    wfProgressFillEl.className = nextCls;
+    lastTopbarMetaState.cls = nextCls;
+  }
 }
 
 let lastMountedWorkflowId = null;
@@ -3153,7 +3237,7 @@ function syncEdgesFromSprings(nowMs) {
     activeHubSpotEl.setAttribute('cx', (rSp.x.v + rSp.w / 2).toFixed(1));
     activeHubSpotEl.setAttribute('cy', (rSp.y.v + rSp.h / 2).toFixed(1));
   }
-  const particleT = (nowMs % 1600) / 1600;
+  const particleT = !SUPPORTS_CSS_OFFSET_PATH ? (nowMs % 1600) / 1600 : 0;
   activeEdgeSpecs.forEach((spec) => {
     const pSp = nodeSprings.get(spec.parentId);
     const aSp = nodeSprings.get(spec.childId);
@@ -3173,9 +3257,16 @@ function syncEdgesFromSprings(nowMs) {
     spec.lineEl.setAttribute('d', pts.d);
     spec.lineEl.style.opacity = edgeFade;
     if (spec.dotEl) {
-      const pt = evalCubicBezier(pts, particleT);
-      spec.dotEl.setAttribute('cx', pt.x.toFixed(1));
-      spec.dotEl.setAttribute('cy', pt.y.toFixed(1));
+      if (SUPPORTS_CSS_OFFSET_PATH) {
+        if (spec.lastPathD !== pts.d) {
+          spec.lastPathD = pts.d;
+          spec.dotEl.style.offsetPath = `path("${pts.d}")`;
+        }
+      } else {
+        const pt = evalCubicBezier(pts, particleT);
+        spec.dotEl.setAttribute('cx', pt.x.toFixed(1));
+        spec.dotEl.setAttribute('cy', pt.y.toFixed(1));
+      }
       spec.dotEl.style.opacity = edgeFade;
     }
   });
@@ -3244,7 +3335,8 @@ function stepUnifiedMotion(now) {
 
   let anyNodeChanged = false;
   const expiredExitingIds = [];
-  nodeSprings.forEach((sp, id) => {
+  // Batch DOM layout reads before any spring style writes to avoid forced reflow.
+  nodeSprings.forEach((sp) => {
     if (sp.slotDeadline > now) {
       const liveH = sp.el.offsetHeight;
       if (liveH > 0 && liveH !== sp.h) {
@@ -3253,6 +3345,8 @@ function stepUnifiedMotion(now) {
       }
       keepRunning = true;
     }
+  });
+  nodeSprings.forEach((sp, id) => {
     const isActNode = sp.meta && (sp.meta.nodeType === 'action' || sp.meta.nodeType === 'action-more');
     const posOmega = isActNode ? ACTION_POS_OMEGA : NODE_POS_OMEGA;
     const scaleOmega = isActNode ? ACTION_SCALE_OMEGA : NODE_SCALE_OMEGA;
@@ -3281,16 +3375,17 @@ function stepUnifiedMotion(now) {
       if (spec.haloEl) spec.haloEl.remove();
       spec.lineEl.remove();
       if (spec.dotEl) spec.dotEl.remove();
+      if (spec.edgeKey) edgeSpecsByKey.delete(spec.edgeKey);
       return false;
     });
     anyNodeChanged = true;
   }
 
-  let hasRunningDots = false;
-  if (!prefersReducedMotion()) {
+  let hasRunningJsDots = false;
+  if (!prefersReducedMotion() && !SUPPORTS_CSS_OFFSET_PATH) {
     for (let i = 0; i < activeEdgeSpecs.length; i += 1) {
       if (activeEdgeSpecs[i].dotEl) {
-        hasRunningDots = true;
+        hasRunningJsDots = true;
         break;
       }
     }
@@ -3298,10 +3393,10 @@ function stepUnifiedMotion(now) {
 
   if (anyNodeChanged) {
     syncEdgesFromSprings(now);
-  } else if (hasRunningDots) {
+  } else if (hasRunningJsDots) {
     syncRunningEdgeDots(now);
   }
-  if (hasRunningDots) {
+  if (hasRunningJsDots) {
     keepRunning = true;
   }
 
@@ -3328,15 +3423,16 @@ function mountGraph(nodes, wfId = null) {
     nodeSprings.clear();
     nodeEls.clear();
     stage.querySelectorAll('.node-card').forEach(el => el.remove());
+    edgesSvg.querySelectorAll(':scope > path, :scope > circle').forEach(el => el.remove());
+    edgeSpecsByKey.clear();
+    activeEdgeSpecs = [];
+    activeHubSpotEl = null;
+    activeHubRootId = null;
     lastMountedWorkflowId = nodes.length ? wfId : null;
     if (nodes.length && isWorkflowSwitch) {
       triggerStageCrossFade();
     }
   }
-  edgesSvg.querySelectorAll(':scope > path, :scope > circle').forEach(el => el.remove());
-  activeEdgeSpecs = [];
-  activeHubSpotEl = null;
-  activeHubRootId = null;
 
   if (!nodes.length) {
     emptyCanvasEl.style.display = 'grid';
@@ -3493,6 +3589,7 @@ function mountGraph(nodes, wfId = null) {
         const durPrefix = stepDur && stepDur !== '—' ? `${stepDur} · ` : '';
         const statusStr = statusLabel(a.status);
         baseHtml = `
+        <span class="step-trace-ring" aria-hidden="true"></span>
         <div class="step-head">
           <div class="step-num-box mono">${escapeHtml(String(a.stepData.id).padStart(2, '0'))}</div>
           <div class="node-title-wrap">
@@ -3645,21 +3742,29 @@ function mountGraph(nodes, wfId = null) {
     applyNodeSpringVisual(sp);
   });
 
-  // 2. Render hub spotlight behind root and draw bilateral Bezier curves (no arrowheads)
+  // 2. Reconcile hub spotlight behind root and update bilateral Bezier curves incrementally
   const rootNode = nodes.find(n => n.isRootCenter);
   if (rootNode && nodeSprings.has(rootNode.id)) {
     const rSp = nodeSprings.get(rootNode.id);
-    const spot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    let spot = activeHubSpotEl;
+    if (!spot || !spot.isConnected) {
+      spot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      spot.setAttribute('r', '220');
+      spot.setAttribute('fill', 'url(#hub-glow)');
+      edgesSvg.insertBefore(spot, edgesSvg.querySelector(':scope > path, :scope > circle'));
+    }
     spot.setAttribute('cx', (rSp.x.v + rSp.w / 2).toFixed(1));
     spot.setAttribute('cy', (rSp.y.v + rSp.h / 2).toFixed(1));
-    spot.setAttribute('r', '220');
-    spot.setAttribute('fill', 'url(#hub-glow)');
-    edgesSvg.appendChild(spot);
     activeHubSpotEl = spot;
     activeHubRootId = rootNode.id;
+  } else if (activeHubSpotEl) {
+    activeHubSpotEl.remove();
+    activeHubSpotEl = null;
+    activeHubRootId = null;
   }
 
-  let hasRunningDots = false;
+  let hasRunningJsDots = false;
+  const nextEdgeKeys = new Set();
   nodeSprings.forEach((sp, id) => {
     const meta = sp.meta;
     if (!meta || !meta.parent || !nodeSprings.has(meta.parent)) return;
@@ -3690,55 +3795,100 @@ function mountGraph(nodes, wfId = null) {
             : '#52586b';
 
     const initEdgeFade = sp.exiting || sp.o.v < 0.999 ? Math.max(0, Math.min(1, sp.o.v)).toFixed(3) : '';
+    const edgeKey = `${meta.parent}::${id}`;
+    nextEdgeKeys.add(edgeKey);
 
-    let halo = null;
-    if (isRunning || isSub || isDone || isError) {
-      halo = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      halo.setAttribute('d', pts.d);
-      halo.setAttribute('class', 'edge-halo');
-      halo.setAttribute('stroke', color);
-      halo.setAttribute('stroke-width', isRunning ? '6' : (isSub ? '6.5' : '5.5'));
-      halo.setAttribute('stroke-opacity', isPending ? '0.05' : (isRunning ? '0.13' : (isSub ? '0.10' : '0.08')));
-      if (initEdgeFade) halo.style.opacity = initEdgeFade;
-      edgesSvg.appendChild(halo);
+    let spec = edgeSpecsByKey.get(edgeKey);
+    if (!spec) {
+      spec = {
+        edgeKey,
+        parentId: meta.parent,
+        childId: id,
+        side: meta.side,
+        portOutset,
+        lastPts: pts,
+        lastPathD: '',
+        haloEl: null,
+        lineEl: document.createElementNS('http://www.w3.org/2000/svg', 'path'),
+        dotEl: null,
+      };
+      edgesSvg.appendChild(spec.lineEl);
+      edgeSpecsByKey.set(edgeKey, spec);
+    } else {
+      spec.side = meta.side;
+      spec.portOutset = portOutset;
+      spec.lastPts = pts;
     }
 
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    line.setAttribute('d', pts.d);
-    line.setAttribute('class', isRunning ? 'edge-line running' : 'edge-line');
-    line.setAttribute('stroke', color);
-    line.setAttribute('stroke-width', isSub ? '2.2' : (isPending ? '1.5' : '2.0'));
-    line.setAttribute('stroke-opacity', isPending ? '0.40' : (isRunning ? '0.88' : (isError ? '0.84' : (isDone ? '0.78' : '0.72'))));
-    if (initEdgeFade) line.style.opacity = initEdgeFade;
-    edgesSvg.appendChild(line);
-
-    let dot = null;
-    if (isRunning && !reducedMotion) {
-      dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      dot.setAttribute('r', '3.5');
-      dot.setAttribute('fill', color);
-      dot.setAttribute('class', 'edge-particle');
-      const pt = evalCubicBezier(pts, (nowMs % 1600) / 1600);
-      dot.setAttribute('cx', pt.x.toFixed(1));
-      dot.setAttribute('cy', pt.y.toFixed(1));
-      if (initEdgeFade) dot.style.opacity = initEdgeFade;
-      edgesSvg.appendChild(dot);
-      hasRunningDots = true;
+    const needsHalo = isRunning || isSub || isDone || isError;
+    if (needsHalo) {
+      if (!spec.haloEl) {
+        spec.haloEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        spec.haloEl.setAttribute('class', 'edge-halo');
+        edgesSvg.insertBefore(spec.haloEl, spec.lineEl);
+      }
+      spec.haloEl.setAttribute('d', pts.d);
+      spec.haloEl.setAttribute('stroke', color);
+      spec.haloEl.setAttribute('stroke-width', isRunning ? '6' : (isSub ? '6.5' : '5.5'));
+      spec.haloEl.setAttribute('stroke-opacity', isPending ? '0.05' : (isRunning ? '0.13' : (isSub ? '0.10' : '0.08')));
+      spec.haloEl.style.opacity = initEdgeFade;
+    } else if (spec.haloEl) {
+      spec.haloEl.remove();
+      spec.haloEl = null;
     }
 
-    activeEdgeSpecs.push({
-      parentId: meta.parent,
-      childId: id,
-      side: meta.side,
-      portOutset,
-      lastPts: pts,
-      haloEl: halo,
-      lineEl: line,
-      dotEl: dot,
-    });
+    const lineClass = isRunning ? 'edge-line running' : 'edge-line';
+    if (spec.lineEl.getAttribute('class') !== lineClass) {
+      spec.lineEl.setAttribute('class', lineClass);
+    }
+    spec.lineEl.setAttribute('d', pts.d);
+    spec.lineEl.setAttribute('stroke', color);
+    spec.lineEl.setAttribute('stroke-width', isSub ? '2.2' : (isPending ? '1.5' : '2.0'));
+    spec.lineEl.setAttribute('stroke-opacity', isPending ? '0.40' : (isRunning ? '0.88' : (isError ? '0.84' : (isDone ? '0.78' : '0.72'))));
+    spec.lineEl.style.opacity = initEdgeFade;
+
+    const needsDot = isRunning && !reducedMotion;
+    if (needsDot) {
+      if (!spec.dotEl) {
+        spec.dotEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        spec.dotEl.setAttribute('r', '3.5');
+        edgesSvg.appendChild(spec.dotEl);
+      }
+      spec.dotEl.setAttribute('fill', color);
+      if (SUPPORTS_CSS_OFFSET_PATH) {
+        spec.dotEl.setAttribute('class', 'edge-particle css-motion');
+        spec.dotEl.removeAttribute('cx');
+        spec.dotEl.removeAttribute('cy');
+        if (spec.lastPathD !== pts.d) {
+          spec.lastPathD = pts.d;
+          spec.dotEl.style.offsetPath = `path("${pts.d}")`;
+        }
+      } else {
+        spec.dotEl.setAttribute('class', 'edge-particle');
+        spec.dotEl.style.offsetPath = '';
+        const pt = evalCubicBezier(pts, (nowMs % 1600) / 1600);
+        spec.dotEl.setAttribute('cx', pt.x.toFixed(1));
+        spec.dotEl.setAttribute('cy', pt.y.toFixed(1));
+        hasRunningJsDots = true;
+      }
+      spec.dotEl.style.opacity = initEdgeFade;
+    } else if (spec.dotEl) {
+      spec.dotEl.remove();
+      spec.dotEl = null;
+      spec.lastPathD = '';
+    }
   });
 
-  if (needsSpringTick || hasRunningDots) {
+  Array.from(edgeSpecsByKey.entries()).forEach(([edgeKey, spec]) => {
+    if (nextEdgeKeys.has(edgeKey)) return;
+    if (spec.haloEl) spec.haloEl.remove();
+    spec.lineEl.remove();
+    if (spec.dotEl) spec.dotEl.remove();
+    edgeSpecsByKey.delete(edgeKey);
+  });
+  activeEdgeSpecs = Array.from(edgeSpecsByKey.values());
+
+  if (needsSpringTick || hasRunningJsDots) {
     ensureMotionLoop();
   }
 }
@@ -4153,11 +4303,55 @@ window.addEventListener('resize', () => {
   }
 });
 
+function applySnapshotPayload(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  if (payload.type === 'workflow_delta' && payload.workflow) {
+    const updatedWf = payload.workflow;
+    const byId = new Map((currentSnapshot.workflows || []).map(w => [w.id, w]));
+    byId.set(updatedWf.id, updatedWf);
+    let nextWorkflows;
+    if (Array.isArray(payload.workflow_ids) && payload.workflow_ids.length) {
+      nextWorkflows = [];
+      let missingKnownWf = false;
+      payload.workflow_ids.forEach((wfId) => {
+        if (byId.has(wfId)) {
+          nextWorkflows.push(byId.get(wfId));
+        } else {
+          missingKnownWf = true;
+        }
+      });
+      if (missingKnownWf) {
+        fetch('/api/state')
+          .then(r => r.json())
+          .then((fullData) => {
+            if (fullData && Array.isArray(fullData.workflows)) {
+              currentSnapshot = fullData;
+              renderAll();
+            }
+          })
+          .catch(() => {});
+      }
+    } else {
+      nextWorkflows = Array.from(byId.values());
+    }
+    currentSnapshot = {
+      active_workflow_id: payload.active_workflow_id !== undefined
+        ? payload.active_workflow_id
+        : currentSnapshot.active_workflow_id,
+      workflows: nextWorkflows,
+    };
+    return;
+  }
+  if (Array.isArray(payload.workflows)) {
+    currentSnapshot = payload;
+  }
+}
+
 // Initial fetch + SSE live stream
 fetch('/api/state')
   .then(r => r.json())
   .then(data => {
-    currentSnapshot = data;
+    applySnapshotPayload(data);
     renderAll();
   })
   .catch(() => {});
@@ -4166,7 +4360,7 @@ const evtSource = new EventSource('/events');
 evtSource.onmessage = (event) => {
   connPillEl.textContent = 'Live';
   connPillEl.classList.remove('offline');
-  currentSnapshot = JSON.parse(event.data);
+  applySnapshotPayload(JSON.parse(event.data));
   renderAll();
 };
 evtSource.onerror = () => {

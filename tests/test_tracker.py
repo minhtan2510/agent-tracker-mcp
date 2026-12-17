@@ -274,6 +274,10 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertIn("data-select-node", html)
         self.assertIn("computeInspectorFeedSignature", html)
         self.assertIn("syncNodeLogsFromWorkflow", html)
+        self.assertIn("step-trace-ring", html)
+        self.assertIn("edgeParticleMove", html)
+        self.assertIn("computeSidebarSignature", html)
+        self.assertIn("applySnapshotPayload", html)
         self.assertNotIn("--label-1", html)
         self.assertNotIn("stopEdgeSync", html)
         self.assertNotIn("File đang đọc / sửa", html)
@@ -675,11 +679,49 @@ class TrackerRuntimeTests(unittest.TestCase):
             with urllib.request.urlopen(f"{hub._internal_url}/events", timeout=3.0) as resp:
                 first_line = resp.readline().decode("utf-8")
                 self.assertTrue(first_line.startswith("data: "))
+                # Trigger a mutation and verify SSE emits a compact workflow_delta frame.
+                wf_id = hub.call("init_workflow", {"t": "Delta WF", "st": ["S1"]})["workflow_id"]
+                delta_line = ""
+                for _ in range(4):
+                    line = resp.readline().decode("utf-8")
+                    if line.startswith("data: "):
+                        delta_line = line
+                        break
+                self.assertTrue(delta_line.startswith("data: "))
+                delta_payload = json.loads(delta_line[len("data: ") :])
+                self.assertEqual(delta_payload["type"], "workflow_delta")
+                self.assertEqual(delta_payload["workflow"]["id"], wf_id)
+                self.assertIn(wf_id, delta_payload["workflow_ids"])
                 t0 = time.monotonic()
                 hub.shutdown()
                 elapsed = time.monotonic() - t0
                 self.assertLess(elapsed, 1.5)
         finally:
+            hub.shutdown()
+
+    def test_keepalive_rpc_connection_reuse_and_stale_recovery(self) -> None:
+        hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        client = None
+        try:
+            self.assertTrue(hub.start())
+            client = TrackerRuntime(host="127.0.0.1", port=hub.port, sse_heartbeat=1.0)
+            self.assertFalse(client.start())
+
+            wf_id = client.call("init_workflow", {"t": "KeepAlive", "st": ["One", "Two"]})["workflow_id"]
+            first_conn = client._rpc_conn
+            self.assertIsNotNone(first_conn)
+
+            client.call("update_step", {"wf": wf_id, "i": 1, "s": "running", "d": "Working"})
+            self.assertIs(client._rpc_conn, first_conn)
+
+            # Force-close underlying socket to simulate stale keep-alive connection and verify transparent recovery.
+            first_conn.close()
+            client.call("update_step", {"wf": wf_id, "i": 2, "s": "running", "d": "Recovered"})
+            state = client.call("get_workflow_state", {"wf": wf_id})
+            self.assertEqual(state["steps"][1]["status"], "running")
+        finally:
+            if client is not None:
+                client.shutdown()
             hub.shutdown()
 
 
@@ -841,6 +883,32 @@ const pts = sandbox.computeEdgeBezierPoints({ x: 100, y: 100, w: 280, h: 120 }, 
 assert.strictEqual(pts.x1, 380);
 assert.strictEqual(pts.x2, 468);
 assert.ok(sandbox.estHeight(step2) >= 64);
+
+// Test workflow_delta merging and sidebar signature stability.
+const oldWf = {
+  id: 'wf-0',
+  task_title: 'Old Task',
+  status: 'done',
+  completed_steps: 1,
+  total_steps: 1,
+  conversation_id: 'c1',
+  steps: [{ id: 1, title: 'S1', status: 'done' }],
+  agents: {},
+  file_activities: [],
+  logs: [],
+};
+sandbox.applySnapshotPayload({ active_workflow_id: 'wf-1', workflows: [wf, oldWf] });
+const sideSig1 = sandbox.computeSidebarSignature([wf, oldWf], 'wf-1');
+const updatedWf1 = Object.assign({}, wf, { updated_at: '10:00:09', logs: [...wf.logs, { ts: '10:00:09', agent: 'Main Agent', message: 'Log' }] });
+sandbox.applySnapshotPayload({
+  type: 'workflow_delta',
+  active_workflow_id: 'wf-1',
+  workflow_ids: ['wf-1', 'wf-0'],
+  workflow: updatedWf1,
+});
+const sideSig2 = sandbox.computeSidebarSignature([updatedWf1, oldWf], 'wf-1');
+assert.strictEqual(sideSig2, sideSig1, 'sidebar signature must ignore log/timestamp updates');
+assert.strictEqual(sandbox.getSelectedWorkflow().logs.length, updatedWf1.logs.length, 'workflow_delta must update selected workflow in place');
 """
         with tempfile.TemporaryDirectory() as tmpdir:
             js_path = Path(tmpdir) / "dashboard_extracted.js"
