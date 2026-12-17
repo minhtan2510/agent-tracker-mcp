@@ -11,6 +11,11 @@
   :root {
     --bg-base: #0b0c10;
     --bg-elevated: #15171e;
+    --bg-step: #13151c;
+    --bg-pod: #161820;
+    --bg-pod-head: #1c1f29;
+    --bg-root: #171a24;
+    --bg-root-head: #1d2436;
     --bg-cell: #1c1f29;
     --bg-cell-hover: #242836;
     --bg-glass: rgba(21, 23, 30, 0.78);
@@ -24,16 +29,20 @@
     --accent: #0a84ff;
     --accent-text: #409cff;
     --accent-tint: rgba(10, 132, 255, 0.16);
+    --sub-tint: rgba(125, 211, 252, 0.38);
+    --sub-text: #8cd3f5;
     --green: #32d74b;
     --green-tint: rgba(50, 215, 75, 0.14);
     --amber: #ffd60a;
     --amber-tint: rgba(255, 214, 10, 0.14);
     --orange: #ff9f0a;
     --orange-tint: rgba(255, 159, 10, 0.15);
+    --orange-border: rgba(245, 158, 11, 0.62);
     --purple: #bf5af2;
     --purple-tint: rgba(191, 90, 242, 0.15);
     --red: #ff453a;
     --red-tint: rgba(255, 69, 58, 0.15);
+    --red-border: rgba(239, 68, 68, 0.68);
 
     --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
     --r-card: 18px;
@@ -587,7 +596,12 @@
   }
   .edge-line.running {
     stroke-dasharray: 6 6;
-    animation: edgeDashFlow 1s linear infinite;
+    animation: edgeDashFlow 1.1s linear infinite;
+  }
+  .edge-halo {
+    fill: none;
+    stroke-linecap: round;
+    pointer-events: none;
   }
   @keyframes edgeDashFlow {
     from { stroke-dashoffset: 24; }
@@ -625,19 +639,20 @@
     flex-direction: column;
     gap: 10px;
     background: var(--bg-elevated);
-    border: 1.5px solid var(--separator-strong);
-    border-radius: var(--r-card);
+    background-clip: padding-box;
+    border: 2px solid var(--separator-strong);
+    border-radius: 12px;
     padding: 14px;
     cursor: pointer;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
     transition:
       left 0.32s var(--ease-apple),
       top 0.32s var(--ease-apple),
-      transform 0.28s var(--ease-apple),
-      box-shadow 0.32s var(--ease-apple),
-      border-color 0.32s var(--ease-apple),
-      background 0.32s var(--ease-apple),
-      opacity 0.28s var(--ease-apple);
+      transform 0.24s var(--ease-apple),
+      box-shadow 0.24s var(--ease-apple),
+      border-color 0.24s var(--ease-apple),
+      background-color 0.24s var(--ease-apple),
+      opacity 0.24s var(--ease-apple);
     z-index: 2;
   }
   .node-card.node-entering {
@@ -648,31 +663,86 @@
   }
   .node-card:hover {
     transform: translateY(-2px);
-    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
+    border-color: rgba(240, 242, 248, 0.30);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.44);
   }
   .node-card.selected {
-    box-shadow: 0 0 0 2px rgba(245, 245, 247, 0.85), 0 16px 36px rgba(0, 0, 0, 0.52);
+    box-shadow: 0 0 0 2px rgba(245, 245, 247, 0.85), 0 16px 36px rgba(0, 0, 0, 0.52) !important;
   }
-  .node-card.status-done {
-    border-color: rgba(50, 215, 75, 0.65);
-    background: linear-gradient(180deg, rgba(50, 215, 75, 0.06), var(--bg-elevated) 55%);
+
+  /* Agent Pod Family: Main Agent (280px Blue) & Subagent (256px Cyan) */
+  .node-card.node-agent-pod {
+    width: 256px;
+    padding: 0;
+    gap: 0;
+    border-radius: 16px;
+    background: var(--bg-pod);
+    border: 2px solid var(--sub-tint);
   }
-  .node-card.status-running {
-    border-color: rgba(255, 159, 10, 0.85);
-    background: linear-gradient(180deg, rgba(255, 159, 10, 0.11), var(--bg-elevated) 60%);
-    box-shadow: 0 0 28px rgba(255, 159, 10, 0.16), 0 12px 30px rgba(0, 0, 0, 0.44);
+  .node-card.node-agent-pod.status-running { border-color: var(--orange-border); }
+  .node-card.node-agent-pod.status-pending { opacity: 0.74; }
+  .node-card.node-agent-pod.status-error { border-color: var(--red-border); }
+
+  .node-card.node-root-card {
+    width: 280px;
+    border: 2px solid rgba(64, 156, 255, 0.62);
+    background: var(--bg-root);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
   }
-  .node-card.status-running.selected {
-    box-shadow: 0 0 0 2px rgba(245, 245, 247, 0.85), 0 0 28px rgba(255, 159, 10, 0.22), 0 14px 34px rgba(0, 0, 0, 0.5);
+  .node-card.node-root-card.status-running {
+    border-color: var(--accent-text);
   }
-  .node-card.status-error {
-    border-color: rgba(255, 69, 58, 0.85);
-    background: linear-gradient(180deg, rgba(255, 69, 58, 0.10), var(--bg-elevated) 60%);
+  .node-card.node-root-card.status-error {
+    border-color: var(--red-border);
   }
-  .node-card.status-pending {
-    border-color: var(--separator);
-    opacity: 0.78;
+
+  .pod-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--bg-pod-head);
+    border-radius: 14px 14px 0 0;
+    border-bottom: 1px solid var(--separator);
   }
+  .node-root-card .pod-header {
+    padding: 14px 16px;
+    background: var(--bg-root-head);
+    border-bottom-color: rgba(64, 156, 255, 0.16);
+  }
+  .node-agent-pod.status-error .pod-header {
+    background: rgba(239, 68, 68, 0.10);
+    border-bottom-color: rgba(239, 68, 68, 0.18);
+  }
+  .pod-body {
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .pod-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    background: rgba(125, 211, 252, 0.10);
+    color: var(--sub-text);
+  }
+  .node-root-card .pod-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: rgba(64, 156, 255, 0.14);
+    color: var(--accent-text);
+  }
+  .node-agent-pod.status-error .pod-icon {
+    background: var(--red-tint);
+    color: var(--red);
+  }
+  .pod-icon svg { width: 16px; height: 16px; stroke-width: 1.6; }
+  .node-root-card .pod-icon svg { width: 18px; height: 18px; }
 
   .node-head { display: flex; align-items: center; gap: 10px; }
   .node-icon {
@@ -685,10 +755,7 @@
     background: var(--bg-cell);
     color: var(--label-2);
   }
-  .node-icon svg { width: 15px; height: 15px; stroke-width: 1.8; }
-  .status-running .node-icon { background: var(--orange-tint); color: var(--orange); }
-  .status-done .node-icon { background: var(--green-tint); color: var(--green); }
-  .status-error .node-icon { background: var(--red-tint); color: var(--red); }
+  .node-icon svg { width: 16px; height: 16px; stroke-width: 1.8; }
 
   .node-title-wrap {
     flex: 1;
@@ -707,40 +774,41 @@
   .node-name {
     flex: 1;
     min-width: 0;
-    font-size: 14.5px;
+    font-size: 13.5px;
     line-height: 1.3;
-    font-weight: 600;
-    letter-spacing: -0.01em;
+    font-weight: 500;
+    color: var(--label);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .node-role { font-size: 12px; line-height: 1.25; color: var(--label-3); }
-
-  .status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-  .status-done .status-dot { background: var(--green); }
-  .status-running .status-dot {
-    background: var(--orange);
-    box-shadow: 0 0 0 4px rgba(255, 159, 10, 0.24);
-    animation: pulseDot 1.4s var(--ease-apple) infinite;
+  .node-root-card .node-name {
+    font-size: 15px;
+    font-weight: 600;
   }
-  .status-error .status-dot { background: var(--red); }
+  .node-role { font-size: 11.5px; line-height: 1.25; color: var(--label-3); }
+  .sub-tag { font-size: 11.5px; font-weight: 500; line-height: 1.25; color: var(--sub-text); }
+  .node-root-card .sub-tag { color: var(--label-2); }
+
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--label-3); }
+  .status-done .status-dot { background: #32c759; }
+  .status-running .status-dot {
+    background: #f59e0b;
+    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.20);
+    animation: pulseDot 1.6s var(--ease-apple) infinite;
+  }
+  .status-error .status-dot { background: #ef4444; }
   .status-pending .status-dot { background: var(--label-3); }
 
   .node-step {
-    font-size: 13px;
-    line-height: 1.35;
+    font-size: 12px;
+    line-height: 1.4;
     color: var(--label-2);
-    white-space: nowrap;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .node-card.node-root-card {
-    border-width: 2px;
-    box-shadow: 0 0 36px rgba(10, 132, 255, 0.16), 0 14px 36px rgba(0, 0, 0, 0.5);
-  }
-  .node-card.node-root-card.status-running {
-    box-shadow: 0 0 36px rgba(255, 159, 10, 0.22), 0 14px 36px rgba(0, 0, 0, 0.5);
   }
   .guide-ring {
     fill: none;
@@ -754,18 +822,72 @@
     .node-card, .guide-ring, .edge-line, .graph-stage.camera-animating { transition: none !important; }
     .node-card.node-entering, .node-card.step-just-activated { animation: none !important; }
   }
-  .node-card.node-step-card .node-step {
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
+
+  /* Step Ticket Card (248px quiet graphite, 2px crisp border, no vertical bar) */
+  .node-card.node-step-card {
+    width: 248px;
+    border-radius: 12px;
+    background: var(--bg-step);
+    border: 2px solid rgba(240, 242, 248, 0.16);
+    padding: 12px 16px;
+    gap: 8px;
   }
+  .node-card.node-step-card.wing-right.has-branch-port { padding-right: 24px; }
+  .node-card.node-step-card.wing-left.has-branch-port { padding-left: 24px; }
+  .node-card.node-step-card.status-done { border-color: rgba(50, 199, 89, 0.36); }
+  .node-card.node-step-card.status-running { border-color: var(--orange-border); background: #18171c; }
+  .node-card.node-step-card.status-error { border-color: var(--red-border); background: #1a1518; }
+  .node-card.node-step-card.status-pending { opacity: 0.68; border-color: rgba(240, 242, 248, 0.11); }
+
+  .step-head { display: flex; align-items: center; gap: 10px; }
+  .step-num-box {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 500;
+    background: var(--bg-cell);
+    color: var(--label-2);
+    border: 1px solid var(--separator);
+  }
+  .status-done .step-num-box {
+    background: rgba(50, 199, 89, 0.12);
+    color: #4bd86b;
+    border-color: rgba(50, 199, 89, 0.28);
+  }
+  .status-running .step-num-box {
+    background: rgba(245, 158, 11, 0.12);
+    color: #f59e0b;
+    border-color: rgba(245, 158, 11, 0.30);
+  }
+  .status-error .step-num-box {
+    background: rgba(239, 68, 68, 0.12);
+    color: #ef4444;
+    border-color: rgba(239, 68, 68, 0.30);
+  }
+  .step-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.5px;
+    line-height: 1.25;
+    color: var(--label-3);
+  }
+
   .node-card.node-action-card {
-    width: 214px;
+    width: 216px;
     padding: 10px 12px;
     gap: 6px;
     border-radius: 12px;
+    background: #101218;
+    border: 2px solid rgba(240, 242, 248, 0.14);
   }
+  .node-card.node-action-card.status-running { border-color: var(--orange-border); }
+  .node-card.node-action-card.status-done { border-color: rgba(50, 199, 89, 0.34); }
+  .node-card.node-action-card.status-error { border-color: var(--red-border); }
   .node-card.node-action-card .node-name {
     flex: none;
     font-size: 13px;
@@ -773,20 +895,18 @@
   .node-card.node-action-card .node-step {
     font-size: 11.5px;
     color: var(--label-3);
+    -webkit-line-clamp: 1;
   }
   .node-card.node-action-more {
     justify-content: center;
     align-items: center;
     text-align: center;
-    border-style: dashed;
     min-height: 64px;
-  }
-  .node-card.node-step-card.has-branch-port {
-    padding-right: 24px;
+    opacity: 0.72;
+    border-color: rgba(240, 242, 248, 0.12);
   }
   .step-toggle-btn {
     position: absolute;
-    left: 100%;
     top: 50%;
     transform: translate(-50%, -50%);
     z-index: 4;
@@ -802,11 +922,13 @@
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
     cursor: pointer;
     transition:
-      background 0.18s var(--ease-apple),
+      background-color 0.18s var(--ease-apple),
       border-color 0.18s var(--ease-apple),
       color 0.18s var(--ease-apple),
       transform 0.18s var(--ease-apple);
   }
+  .wing-right .step-toggle-btn { left: 100%; }
+  .wing-left .step-toggle-btn { left: 0%; }
   .step-toggle-btn:hover {
     background: var(--bg-cell-hover);
     border-color: rgba(255, 255, 255, 0.32);
@@ -827,32 +949,32 @@
     transition: transform 0.22s var(--ease-apple);
   }
   .step-toggle-btn.expanded {
-    background: #1b2230;
-    border-color: rgba(64, 156, 255, 0.6);
+    background: var(--bg-root-head);
+    border-color: rgba(64, 156, 255, 0.48);
     color: var(--accent-text);
   }
   .step-toggle-btn.expanded .step-toggle-chevron {
     transform: rotate(180deg);
   }
   .node-step-card.status-running .step-toggle-btn {
-    border-color: rgba(255, 159, 10, 0.55);
-    color: var(--orange);
+    border-color: rgba(245, 158, 11, 0.55);
+    color: #f59e0b;
   }
   .node-step-card.status-running .step-toggle-btn.expanded,
   .node-step-card.status-running .step-toggle-btn:hover {
     background: #262119;
-    border-color: rgba(255, 159, 10, 0.78);
-    color: var(--orange);
+    border-color: rgba(245, 158, 11, 0.78);
+    color: #f59e0b;
   }
   .node-step-card.status-done .step-toggle-btn.expanded {
     background: #16231b;
-    border-color: rgba(50, 215, 75, 0.65);
-    color: var(--green);
+    border-color: rgba(50, 199, 89, 0.45);
+    color: #4bd86b;
   }
   .node-step-card.status-error .step-toggle-btn.expanded {
     background: #271619;
-    border-color: rgba(255, 69, 58, 0.7);
-    color: var(--red);
+    border-color: rgba(239, 68, 68, 0.65);
+    color: #ef4444;
   }
   .action-count-pill {
     font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -910,11 +1032,11 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 9px;
-    border-radius: var(--r-inner);
-    background: rgba(11, 12, 16, 0.65);
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--bg-base);
     border: 1px solid var(--separator);
-    font-size: 12.5px;
+    font-size: 12px;
     min-width: 0;
   }
 
@@ -929,6 +1051,14 @@
     text-transform: uppercase;
     letter-spacing: 0.03em;
     flex-shrink: 0;
+  }
+  .node-card .act-badge {
+    font-weight: 600;
+    min-width: 52px;
+    padding: 2px 7px;
+    background: rgba(240, 242, 248, 0.14);
+    color: #eef1f7;
+    border: 1px solid rgba(240, 242, 248, 0.22);
   }
   .act-read { background: var(--accent-tint); color: var(--accent-text); }
   .act-edit { background: var(--amber-tint); color: var(--amber); }
@@ -1243,7 +1373,15 @@
     <div class="canvas-area" id="canvas-area">
       <div class="empty-canvas" id="empty-canvas">Chưa có agent node nào để hiển thị.</div>
       <div class="graph-stage" id="stage">
-        <svg class="edges-layer" id="edges"></svg>
+        <svg class="edges-layer" id="edges">
+          <defs>
+            <radialGradient id="hub-glow">
+              <stop offset="0%" stop-color="#409cff" stop-opacity="0.14"/>
+              <stop offset="55%" stop-color="#409cff" stop-opacity="0.03"/>
+              <stop offset="100%" stop-color="#409cff" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+        </svg>
       </div>
 
       <div class="canvas-controls" role="toolbar" aria-label="Canvas controls">
@@ -1277,6 +1415,13 @@
 <script>
 const ICONS = {
   cpu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>',
+  client_antigravity: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3.2c1.05 0 1.85.65 2.4 1.9l5.25 12.65c.48 1.15-.38 2.35-1.6 2.35-.82 0-1.42-.44-2.02-1.35C14.95 17.1 13.62 16 12 16s-2.95 1.1-4.03 2.75c-.6.91-1.2 1.35-2.02 1.35-1.22 0-2.08-1.2-1.6-2.35L9.6 5.1c.55-1.25 1.35-1.9 2.4-1.9Z"/></svg>',
+  client_claude: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" aria-hidden="true"><path d="M12 3.2v5.4M12 15.4v5.4M3.2 12h5.4M15.4 12h5.4M5.8 5.8l3.8 3.8M14.4 14.4l3.8 3.8M18.2 5.8l-3.8 3.8M9.6 14.4l-3.8 3.8M8.7 4.1l2 4.9M13.3 15l2 4.9M19.9 8.7l-4.9 2M9 13.3l-4.9 2"/></svg>',
+  client_cursor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.7 19.9 7.25v9.5L12 21.3l-7.9-4.55v-9.5L12 2.7Z"/><path d="M12 12v9.3M12 12l7.9-4.75M12 12 4.1 7.25"/><path d="M12 12l7.9-4.75v9.5L12 21.3Z" fill="currentColor" fill-opacity="0.28" stroke="none"/></svg>',
+  client_gemini: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6c.92 5.05 4.35 8.48 9.4 9.4-5.05.92-8.48 4.35-9.4 9.4-.92-5.05-4.35-8.48-9.4-9.4 5.05-.92 8.48-4.35 9.4-9.4Z"/></svg>',
+  client_codex: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7.5a3.5 3.5 0 0 1 6.06-1.2 3.5 3.5 0 0 1 2.2 4.78 3.5 3.5 0 0 1-1.66 5.02 3.5 3.5 0 0 1-5.16 2.84 3.5 3.5 0 0 1-5.64-.14 3.5 3.5 0 0 1-3.28-4.36 3.5 3.5 0 0 1 .42-5.32A3.5 3.5 0 0 1 9.5 4.9 3.5 3.5 0 0 1 12 7.5Z"/><polygon points="12,9.2 14.4,10.6 14.4,13.4 12,14.8 9.6,13.4 9.6,10.6"/><path d="M12 9.2V5M14.4 10.6l3.6-2.1M14.4 13.4l3.6 2.1M12 14.8V19M9.6 13.4 6 15.5M9.6 10.6 6 8.5"/></svg>',
+  client_windsurf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 8.5c2.8-2.8 5.2-2.6 7.8.2 2.4 2.6 4.7 2.8 7.8-.2"/><path d="M4.2 12.8c2.8-2.8 5.2-2.6 7.8.2 2.4 2.6 4.7 2.8 7.8-.2"/><path d="M4.2 17.1c2.8-2.8 5.2-2.6 7.8.2 2.4 2.6 4.7 2.8 7.8-.2"/></svg>',
+  client_vscode: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 3.4 7.6 11.8 4.2 9.2l-1.5.75v4.1l1.5.75 3.4-2.6 8.9 8.4 3.8-1.65V5.05L16.5 3.4Z"/><path d="M16.5 7.4v9.2L11 12l5.5-4.6Z"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>',
@@ -1286,15 +1431,17 @@ const ICONS = {
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>'
 };
 
+const ROOT_W = 280;
 const NODE_W = 256;
-const ACTION_W = 224;
+const STEP_W = 248;
+const ACTION_W = 216;
 const MAX_ACTION_CARDS_PER_STEP = 5;
 const NODE_H_EST = 158;
 const ACTION_H_EST = 96;
-const COL_GAP_X = 96;
-const ROW_GAP_Y = 26;
-const PAD_X = 72;
-const PAD_Y = 64;
+const COL_GAP_X = 88;
+const ROW_GAP_Y = 24;
+const PAD_X = 48;
+const PAD_Y = 48;
 
 const stepExpandState = new Map();
 
@@ -1367,7 +1514,7 @@ function statusLabel(status) {
 
 function formatDuration(sec) {
   if (sec === null || sec === undefined || Number.isNaN(sec)) return '—';
-  if (sec < 60) return `${sec.toFixed(1)}s`;
+  if (sec < 60) return `${Math.floor(Math.max(0, sec))}s`;
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}m ${String(s).padStart(2, '0')}s`;
@@ -1380,9 +1527,35 @@ function computeLiveDuration(item) {
   return null;
 }
 
-function pickIcon(agentName, isRoot, status) {
+function matchClientMeta(clientName) {
+  const raw = String(clientName || '').trim();
+  const lower = raw.toLowerCase();
+  if (!lower) return { iconKey: 'cpu', displayName: 'Root Agent', raw: '' };
+  if (lower.includes('antigravity')) return { iconKey: 'client_antigravity', displayName: 'Antigravity', raw };
+  if (lower.includes('claude')) {
+    const label = lower.includes('code') ? 'Claude Code' : ((lower.includes('desktop') || lower === 'claude-ai') ? 'Claude Desktop' : 'Claude');
+    return { iconKey: 'client_claude', displayName: label, raw };
+  }
+  if (lower.includes('cursor')) return { iconKey: 'client_cursor', displayName: 'Cursor', raw };
+  if (lower.includes('gemini')) return { iconKey: 'client_gemini', displayName: lower.includes('cli') ? 'Gemini CLI' : 'Gemini', raw };
+  if (lower.includes('codex') || lower.includes('openai') || lower.includes('chatgpt')) {
+    return { iconKey: 'client_codex', displayName: lower.includes('codex') ? 'Codex' : 'OpenAI', raw };
+  }
+  if (lower.includes('windsurf') || lower.includes('codeium')) return { iconKey: 'client_windsurf', displayName: 'Windsurf', raw };
+  if (lower.includes('vscode') || lower.includes('visual studio') || lower.includes('copilot')) {
+    return { iconKey: 'client_vscode', displayName: lower.includes('copilot') ? 'Copilot' : 'VS Code', raw };
+  }
+  return { iconKey: 'cpu', displayName: raw, raw };
+}
+
+function formatAgentDisplayName(name, isRoot) {
+  if (isRoot && name === 'MainAgent') return 'Main Agent';
+  return name;
+}
+
+function pickIcon(agentName, isRoot, status, clientIconKey) {
+  if (isRoot) return clientIconKey || 'cpu';
   if (status === 'error') return 'alert';
-  if (isRoot) return 'cpu';
   const lower = String(agentName || '').toLowerCase();
   if (lower.includes('research') || lower.includes('search') || lower.includes('explore')) return 'search';
   if (lower.includes('test') || lower.includes('verif') || lower.includes('check')) return 'check';
@@ -1401,7 +1574,8 @@ function getSelectedWorkflow() {
 
 function buildAgentGraph(wf) {
   if (!wf) return [];
-  const defaultAgent = wf.default_agent || 'MainAgent';
+  const defaultAgent = wf.default_agent || 'Main Agent';
+  const clientMeta = matchClientMeta(wf.client_name);
   const rawAgents = wf.agents || {};
   const map = new Map();
 
@@ -1516,8 +1690,10 @@ function buildAgentGraph(wf) {
     if (!node.stepTitle) {
       node.stepTitle = node.detail || '';
     }
-    node.role = node.id === defaultAgent ? 'Root Agent' : 'Subagent';
-    node.icon = pickIcon(node.name, node.id === defaultAgent, node.status);
+    const isRoot = node.id === defaultAgent;
+    node.displayName = formatAgentDisplayName(node.name, isRoot);
+    node.role = isRoot ? clientMeta.displayName : 'Subagent';
+    node.icon = pickIcon(node.name, isRoot, node.status, clientMeta.iconKey);
     node.files.reverse();
   });
 
@@ -1602,7 +1778,7 @@ function buildAgentGraph(wf) {
     const stepNode = {
       id: `step-${s.id}`,
       nodeType: 'step',
-      nodeW: NODE_W,
+      nodeW: STEP_W,
       ownerAgent: owner,
       stepData: s,
       expandKey,
@@ -1675,7 +1851,7 @@ function buildAgentGraph(wf) {
     }
   });
 
-  // Left-to-Right Pipeline Tree auto-layout (Main Agent -> Steps/Subagents -> Activities)
+  // Bilateral Mirror Pipeline auto-layout: Delegated Subagents (left) <- Main Agent (center) -> Main Steps (right)
   const nodes = [...Array.from(map.values()), ...stepNodes, ...actionNodes];
   const nodeById = new Map(nodes.map(n => [n.id, n]));
   const childrenMap = new Map();
@@ -1684,19 +1860,52 @@ function buildAgentGraph(wf) {
   const centerNode = map.get(defaultAgent) || Array.from(map.values())[0] || nodes[0];
   if (centerNode) {
     centerNode.isRootCenter = true;
+    centerNode.nodeW = ROOT_W;
+    centerNode.side = 'center';
   }
 
-  const rootNodes = centerNode ? [centerNode] : [];
   nodes.forEach((n) => {
     if (centerNode && n.id === centerNode.id) return;
     if (n.parent && nodeById.has(n.parent) && n.parent !== n.id) {
       childrenMap.get(n.parent).push(n);
     } else if (centerNode) {
       childrenMap.get(centerNode.id).push(n);
-    } else {
-      rootNodes.push(n);
     }
   });
+
+  function minStepOrder(id) {
+    const n = nodeById.get(id);
+    if (!n) return 9999;
+    if (n.nodeType === 'step' && n.stepData) return n.stepData.id || 9999;
+    const kids = childrenMap.get(id) || [];
+    if (!kids.length) return 9999;
+    return Math.min(...kids.map(k => minStepOrder(k.id)));
+  }
+
+  const visitedSide = new Set();
+  function tagSide(node, side) {
+    if (!node || visitedSide.has(node.id)) return;
+    visitedSide.add(node.id);
+    node.side = side;
+    (childrenMap.get(node.id) || []).forEach(k => tagSide(k, side));
+  }
+
+  const leftKids = [];
+  const rightKids = [];
+  if (centerNode) {
+    (childrenMap.get(centerNode.id) || []).forEach((k) => {
+      if (k.nodeType === 'agent') {
+        tagSide(k, 'left');
+        leftKids.push(k);
+      } else {
+        tagSide(k, 'right');
+        rightKids.push(k);
+      }
+    });
+  }
+
+  leftKids.sort((a, b) => minStepOrder(a.id) - minStepOrder(b.id));
+  rightKids.sort((a, b) => minStepOrder(a.id) - minStepOrder(b.id));
 
   function estHeight(n) {
     if (n.nodeType === 'action-more') return 64;
@@ -1706,7 +1915,12 @@ function buildAgentGraph(wf) {
     }
     const hasText = Boolean(n.stepTitle);
     const hasFile = Boolean(n.activeFile && !(n.nodeType === 'step' && n.isExpanded));
-    return 74 + (hasText ? 46 : 0) + (hasFile ? 42 : 0);
+    if (n.nodeType === 'step') {
+      return 64 + (hasText ? 44 : 0) + (hasFile ? 40 : 0);
+    }
+    const hasBody = hasText || hasFile;
+    const headH = n.isRootCenter ? 68 : 56;
+    return headH + (hasBody ? 24 : 0) + (hasText ? 38 : 0) + (hasFile ? 36 : 0) + (hasText && hasFile ? 8 : 0);
   }
 
   const subtreeHCache = new Map();
@@ -1729,8 +1943,9 @@ function buildAgentGraph(wf) {
   }
 
   const visitedPlace = new Set();
-  const colWidths = new Map();
-  function placeSubtree(node, depth, topY) {
+  const leftColW = new Map();
+  const rightColW = new Map();
+  function placeWing(node, depth, topY, colWidths) {
     if (!node || visitedPlace.has(node.id)) return;
     visitedPlace.add(node.id);
     node.depth = depth;
@@ -1749,7 +1964,7 @@ function buildAgentGraph(wf) {
     const placedKids = [];
     kids.forEach((k) => {
       const kSpan = measureSubtree(k.id);
-      placeSubtree(k, depth + 1, cursorY);
+      placeWing(k, depth + 1, cursorY, colWidths);
       if (typeof k._cy === 'number') placedKids.push(k);
       cursorY += kSpan + ROW_GAP_Y;
     });
@@ -1761,26 +1976,59 @@ function buildAgentGraph(wf) {
     }
   }
 
-  let rootCursorY = PAD_Y;
-  rootNodes.forEach((r) => {
-    const span = measureSubtree(r.id);
-    placeSubtree(r, 0, rootCursorY);
-    rootCursorY += span + ROW_GAP_Y * 1.5;
+  const leftSum = leftKids.length
+    ? leftKids.reduce((acc, k) => acc + measureSubtree(k.id), 0) + (leftKids.length - 1) * ROW_GAP_Y
+    : 0;
+  const rightSum = rightKids.length
+    ? rightKids.reduce((acc, k) => acc + measureSubtree(k.id), 0) + (rightKids.length - 1) * ROW_GAP_Y
+    : 0;
+  const rootSelfH = centerNode ? estHeight(centerNode) : NODE_H_EST;
+  const totalWingH = Math.max(rootSelfH, leftSum, rightSum);
+
+  let leftCursorY = PAD_Y + Math.max(0, (totalWingH - leftSum) / 2);
+  leftKids.forEach((k) => {
+    const span = measureSubtree(k.id);
+    placeWing(k, 1, leftCursorY, leftColW);
+    leftCursorY += span + ROW_GAP_Y;
   });
 
-  const maxDepth = Math.max(0, ...Array.from(colWidths.keys()));
-  const colX = [PAD_X];
-  for (let d = 1; d <= maxDepth; d++) {
-    colX[d] = colX[d - 1] + (colWidths.get(d - 1) || NODE_W) + COL_GAP_X;
+  let rightCursorY = PAD_Y + Math.max(0, (totalWingH - rightSum) / 2);
+  rightKids.forEach((k) => {
+    const span = measureSubtree(k.id);
+    placeWing(k, 1, rightCursorY, rightColW);
+    rightCursorY += span + ROW_GAP_Y;
+  });
+
+  if (centerNode) {
+    centerNode.depth = 0;
+    centerNode._cy = PAD_Y + totalWingH / 2;
   }
 
-  let maxX = PAD_X + NODE_W;
+  const leftMaxD = leftColW.size ? Math.max(...leftColW.keys()) : 0;
+  const rightMaxD = rightColW.size ? Math.max(...rightColW.keys()) : 0;
+  const rootW = centerNode ? (centerNode.nodeW || ROOT_W) : ROOT_W;
+  const leftX = [0];
+  const rightX = [0];
+  for (let d = 1; d <= leftMaxD; d++) {
+    leftX[d] = leftX[d - 1] - COL_GAP_X - (leftColW.get(d) || NODE_W);
+  }
+  for (let d = 1; d <= rightMaxD; d++) {
+    rightX[d] = rightX[d - 1] + (d === 1 ? rootW : (rightColW.get(d - 1) || NODE_W)) + COL_GAP_X;
+  }
+
+  const minLeftX = leftMaxD > 0 ? leftX[leftMaxD] : 0;
+  const shiftX = PAD_X - minLeftX;
+
+  let maxX = PAD_X + rootW;
   let maxY = PAD_Y + NODE_H_EST;
   nodes.forEach((n) => {
     const d = n.depth || 0;
     const w = n.nodeW || NODE_W;
     const h = estHeight(n);
-    n.x = Math.round(colX[d] !== undefined ? colX[d] : PAD_X);
+    const rawX = n.side === 'left'
+      ? (leftX[d] !== undefined ? leftX[d] : 0)
+      : (n.side === 'right' ? (rightX[d] !== undefined ? rightX[d] : 0) : 0);
+    n.x = Math.round(rawX + shiftX);
     n.y = Math.round((typeof n._cy === 'number' ? n._cy : PAD_Y + h / 2) - h / 2);
     maxX = Math.max(maxX, n.x + w);
     maxY = Math.max(maxY, n.y + h);
@@ -2312,7 +2560,7 @@ function mountGraph(nodes, wfId = null) {
     stage.querySelectorAll('.node-card').forEach(el => el.remove());
     lastMountedWorkflowId = nodes.length ? wfId : null;
   }
-  edgesSvg.innerHTML = '';
+  edgesSvg.querySelectorAll(':scope > path, :scope > circle').forEach(el => el.remove());
 
   if (!nodes.length) {
     emptyCanvasEl.style.display = 'grid';
@@ -2344,13 +2592,14 @@ function mountGraph(nodes, wfId = null) {
     const isExisting = nodeEls.has(a.id);
     const card = isExisting ? nodeEls.get(a.id) : document.createElement('div');
 
+    const wingCls = a.side === 'left' ? ' wing-left' : ' wing-right';
     const typeClass = isStep
-      ? ` node-step-card${a.actionCount > 0 ? ' has-branch-port' : ''}`
+      ? ` node-step-card${wingCls}${a.actionCount > 0 ? ' has-branch-port' : ''}`
       : isAction
         ? ' node-action-card'
         : isActionMore
           ? ' node-action-card node-action-more'
-          : (a.isRootCenter ? ' node-root-card' : '');
+          : (a.isRootCenter ? ' node-agent-pod node-root-card' : ' node-agent-pod node-subagent-card');
     const keepEntering = card.classList.contains('node-entering') ? ' node-entering' : '';
     const keepHalo = card.classList.contains('step-just-activated') ? ' step-just-activated' : '';
     card.className = `node-card${typeClass} status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}${keepEntering}${keepHalo}`;
@@ -2407,16 +2656,14 @@ function mountGraph(nodes, wfId = null) {
       `;
     } else {
       const actionClass = a.activeAction ? `act-${a.activeAction}` : 'act-idle';
-      const actionText = a.activeAction ? a.activeAction : 'READ';
+      const actionText = (a.activeAction ? a.activeAction : 'READ').toUpperCase();
       const showFileRow = Boolean(a.activeFile && !(isStep && a.isExpanded));
-      const iconMarkup = isStep
-        ? `<div class="node-icon step-num-badge">${escapeHtml(a.stepData.id)}</div>`
-        : `<div class="node-icon">${ICONS[a.icon] || ICONS.layers}</div>`;
       const toggleLabel = a.isExpanded
         ? `Thu gọn ${a.actionCount} hoạt động`
         : `Mở rộng ${a.actionCount} hoạt động`;
+      const chevronPath = a.side === 'left' ? 'M7.5 2.5L4 6L7.5 9.5' : 'M4.5 2.5L8 6L4.5 9.5';
       const toggleBtnMarkup = (isStep && a.actionCount > 0)
-        ? `<button type="button" class="step-toggle-btn${a.isExpanded ? ' expanded' : ''}" aria-expanded="${a.isExpanded ? 'true' : 'false'}" aria-label="${toggleLabel}" title="${toggleLabel}"><svg class="step-toggle-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg></button>`
+        ? `<button type="button" class="step-toggle-btn${a.isExpanded ? ' expanded' : ''}" aria-expanded="${a.isExpanded ? 'true' : 'false'}" aria-label="${toggleLabel}" title="${toggleLabel}"><svg class="step-toggle-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${chevronPath}"/></svg></button>`
         : '';
       const stepLineMarkup = a.stepTitle
         ? `<div class="node-step" title="${escapeHtml(a.stepTitle)}">${escapeHtml(a.stepTitle)}</div>`
@@ -2429,21 +2676,42 @@ function mountGraph(nodes, wfId = null) {
         </div>`
         : '';
 
-      nextHtml = `
-        <div class="node-head">
-          ${iconMarkup}
+      const displayLabel = a.displayName || a.name;
+      if (isStep) {
+        const stepDur = formatDuration(computeLiveDuration(a.stepData));
+        const durPrefix = stepDur && stepDur !== '—' ? `${stepDur} · ` : '';
+        const statusStr = statusLabel(a.status);
+        nextHtml = `
+        <div class="step-head">
+          <div class="step-num-box mono">${escapeHtml(String(a.stepData.id).padStart(2, '0'))}</div>
           <div class="node-title-wrap">
             <div class="node-title-row">
-              <div class="node-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
+              <div class="node-name" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</div>
               <div class="status-dot"></div>
             </div>
-            <div class="node-role">${escapeHtml(a.role)}</div>
+            <div class="step-meta-row mono"><span data-live-card-dur="${escapeHtml(a.stepData.id)}">${escapeHtml(durPrefix)}</span><span>${escapeHtml(statusStr)}</span></div>
           </div>
         </div>
         ${stepLineMarkup}
         ${fileRowMarkup}
         ${toggleBtnMarkup}
       `;
+      } else {
+        const hasBody = Boolean(stepLineMarkup || fileRowMarkup);
+        nextHtml = `
+        <div class="pod-header">
+          <div class="pod-icon">${ICONS[a.icon] || ICONS.layers}</div>
+          <div class="node-title-wrap">
+            <div class="node-title-row">
+              <div class="node-name" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</div>
+              <div class="status-dot"></div>
+            </div>
+            <div class="sub-tag">${escapeHtml(a.role)}</div>
+          </div>
+        </div>
+        ${hasBody ? `<div class="pod-body">${stepLineMarkup}${fileRowMarkup}</div>` : ''}
+      `;
+      }
     }
 
     if (card.dataset.renderHtml !== nextHtml) {
@@ -2487,8 +2755,19 @@ function mountGraph(nodes, wfId = null) {
   prevNodeStatusMap.clear();
   nodes.forEach(a => prevNodeStatusMap.set(a.id, a.status));
 
-  // 2. Measure actual node boxes and draw Left-to-Right Bezier curves
+  // 2. Render hub spotlight behind root and draw bilateral Bezier curves (no arrowheads)
   const map = Object.fromEntries(nodes.map(n => [n.id, n]));
+  const rootNode = nodes.find(n => n.isRootCenter);
+  if (rootNode && nodeEls.has(rootNode.id)) {
+    const rEl = nodeEls.get(rootNode.id);
+    const spot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    spot.setAttribute('cx', String(rootNode.x + rEl.offsetWidth / 2));
+    spot.setAttribute('cy', String(rootNode.y + rEl.offsetHeight / 2));
+    spot.setAttribute('r', '220');
+    spot.setAttribute('fill', 'url(#hub-glow)');
+    edgesSvg.appendChild(spot);
+  }
+
   nodes.forEach((a) => {
     if (!a.parent || !map[a.parent]) return;
     const p = map[a.parent];
@@ -2497,32 +2776,59 @@ function mountGraph(nodes, wfId = null) {
 
     const pPort = pEl.querySelector('.step-toggle-btn');
     const portOutset = pPort ? Math.round(pPort.offsetWidth / 2) : 0;
-    const x1 = p.x + pEl.offsetWidth + portOutset;
     const y1 = p.y + pEl.offsetHeight / 2;
-    const x2 = a.x;
     const y2 = a.y + aEl.offsetHeight / 2;
-    const dx = Math.max(48, Math.abs(x2 - x1) * 0.5);
-    const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+    let x1;
+    let x2;
+    let d;
+    if (a.side === 'left') {
+      x1 = p.x - portOutset;
+      x2 = a.x + aEl.offsetWidth;
+      const dx = Math.max(48, Math.abs(x1 - x2) * 0.5);
+      d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 - dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 + dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+    } else {
+      x1 = p.x + pEl.offsetWidth + portOutset;
+      x2 = a.x;
+      const dx = Math.max(48, Math.abs(x2 - x1) * 0.5);
+      d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+    }
 
-    const color = a.status === 'done'
-      ? '#32d74b'
-      : a.status === 'running'
-        ? '#ff9f0a'
-        : a.status === 'error'
-          ? '#ff453a'
-          : '#52586b';
+    const isSub = a.nodeType === 'agent' && !a.isRootCenter;
+    const isRunning = a.status === 'running';
+    const isDone = a.status === 'done';
+    const isError = a.status === 'error';
+    const isPending = a.status === 'pending';
+    const color = isRunning
+      ? '#f59e0b'
+      : isError
+        ? '#ef4444'
+        : isSub
+          ? '#7dd3fc'
+          : isDone
+            ? '#3fb950'
+            : '#52586b';
+
+    if (isRunning || isSub) {
+      const halo = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      halo.setAttribute('d', d);
+      halo.setAttribute('class', 'edge-halo');
+      halo.setAttribute('stroke', color);
+      halo.setAttribute('stroke-width', isRunning ? '6' : '6.5');
+      halo.setAttribute('stroke-opacity', isPending ? '0.05' : (isRunning ? '0.13' : '0.10'));
+      edgesSvg.appendChild(halo);
+    }
 
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     line.setAttribute('d', d);
-    line.setAttribute('class', a.status === 'running' ? 'edge-line running' : 'edge-line');
+    line.setAttribute('class', isRunning ? 'edge-line running' : 'edge-line');
     line.setAttribute('stroke', color);
-    line.setAttribute('stroke-width', a.status === 'running' ? '2.2' : '1.6');
-    line.setAttribute('stroke-opacity', a.status === 'pending' ? '0.4' : '0.75');
+    line.setAttribute('stroke-width', isSub ? '2.2' : (isRunning ? '2.0' : '1.5'));
+    line.setAttribute('stroke-opacity', isPending ? '0.40' : (isSub ? '0.68' : (isRunning ? '0.88' : (isDone ? '0.56' : '0.58'))));
     edgesSvg.appendChild(line);
 
-    if (a.status === 'running') {
+    if (isRunning) {
       const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      dot.setAttribute('r', '4');
+      dot.setAttribute('r', '3.5');
       dot.setAttribute('fill', color);
       dot.setAttribute('class', 'edge-particle');
       const anim = document.createElementNS('http://www.w3.org/2000/svg', 'animateMotion');
@@ -2571,13 +2877,15 @@ function renderInspector(nodes, wf) {
   }
 
   const a = nodes.find(x => x.id === selectedAgentId) || nodes[0];
+  const defaultAgent = wf.default_agent || 'Main Agent';
   const isStep = a.nodeType === 'step';
   const isAction = a.nodeType === 'action';
+  const inspTitle = a.displayName || a.name;
   inspNameEl.textContent = isStep
     ? `Step ${a.stepData.id}: ${a.name}`
     : isAction
       ? `${a.actionType.toUpperCase()}: ${a.name}`
-      : a.name;
+      : inspTitle;
   inspStatusEl.textContent = statusLabel(a.status);
   inspStatusEl.style.background = a.status === 'done'
     ? 'var(--green-tint)'
@@ -2611,7 +2919,7 @@ function renderInspector(nodes, wf) {
             </div>
             <div class="insp-meta-row">
               <span class="insp-meta-key">Agent thực thi</span>
-              <button type="button" class="insp-link-btn" onclick="selectNodeById('${escapeHtml(a.ownerAgent)}')">${escapeHtml(a.ownerAgent)}</button>
+              <button type="button" class="insp-link-btn" onclick="selectNodeById('${escapeHtml(a.ownerAgent)}')">${escapeHtml(formatAgentDisplayName(a.ownerAgent, a.ownerAgent === defaultAgent))}</button>
             </div>
             ${a.ts ? `
             <div class="insp-meta-row">
@@ -2638,7 +2946,7 @@ function renderInspector(nodes, wf) {
           <div class="insp-step-meta">
             <div class="insp-meta-row">
               <span class="insp-meta-key">Agent thực thi</span>
-              <button type="button" class="insp-link-btn" onclick="selectNodeById('${escapeHtml(a.ownerAgent)}')">${escapeHtml(a.ownerAgent)}</button>
+              <button type="button" class="insp-link-btn" onclick="selectNodeById('${escapeHtml(a.ownerAgent)}')">${escapeHtml(formatAgentDisplayName(a.ownerAgent, a.ownerAgent === defaultAgent))}</button>
             </div>
             <div class="insp-meta-row">
               <span class="insp-meta-key">Thời gian</span>
@@ -2717,7 +3025,30 @@ function renderInspector(nodes, wf) {
     </div>`
     : '';
 
+  const rootClientHtml = (a.nodeType === 'agent' && a.id === defaultAgent && wf.client_name)
+    ? `
+    <div>
+      <div class="insp-block-head">
+        <div class="insp-block-title">MCP Client</div>
+      </div>
+      <div class="grouped-list">
+        <div class="insp-step-meta">
+          <div class="insp-meta-row">
+            <span class="insp-meta-key">Nền tảng</span>
+            <span>${escapeHtml(a.role)}</span>
+          </div>
+          ${wf.client_version ? `
+          <div class="insp-meta-row">
+            <span class="insp-meta-key">Phiên bản</span>
+            <span class="mono">${escapeHtml(wf.client_version)}</span>
+          </div>` : ''}
+        </div>
+      </div>
+    </div>`
+    : '';
+
   bodyEl.innerHTML = `
+    ${rootClientHtml}
     ${firstSectionHtml}
     ${filesSectionHtml}
     ${logsSectionHtml}
@@ -2736,6 +3067,7 @@ function computeGraphSignature(wf) {
   return [
     wf.id,
     wf.status,
+    wf.client_name || '',
     wf.updated_at || '',
     Object.keys(wf.agents || {}).length,
     (wf.file_activities || []).length,
@@ -2806,9 +3138,9 @@ setInterval(() => {
       const dur = formatDuration(computeLiveDuration(s));
       const stepEl = nodeEls.get(`step-${s.id}`);
       if (stepEl) {
-        const roleEl = stepEl.querySelector('.node-role');
-        if (roleEl && dur && dur !== '—') {
-          roleEl.textContent = `Step ${s.id} · ${dur}`;
+        const cardDurEl = stepEl.querySelector(`[data-live-card-dur="${s.id}"]`);
+        if (cardDurEl && dur && dur !== '—') {
+          cardDurEl.textContent = `${dur} · `;
         }
       }
       const inspDurEl = document.querySelector(`[data-live-step-dur="${s.id}"]`);

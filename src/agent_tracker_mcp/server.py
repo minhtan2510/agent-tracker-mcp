@@ -15,7 +15,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-from agent_tracker_mcp.state import WorkflowStore
+from agent_tracker_mcp.state import DEFAULT_AGENT_NAME, WorkflowStore
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_DISPLAY_HOST = "agent-tracker.localhost"
@@ -226,10 +226,12 @@ class TrackerRuntime:
             wf_id, summary = self.store.init_workflow(
                 task_title=pick(params, "task_title", "t"),
                 step_titles=pick(params, "step_titles", "st"),
-                default_agent=pick(params, "default_agent", "ag", default="MainAgent"),
+                default_agent=pick(params, "default_agent", "ag", default=DEFAULT_AGENT_NAME),
                 workflow_id=pick(params, "workflow_id", "wf"),
                 conversation_id=pick(params, "conversation_id", "cid", default=""),
                 conversation_title=pick(params, "conversation_title", "ctitle", default=""),
+                client_name=pick(params, "client_name", "cl", default=""),
+                client_version=pick(params, "client_version", "cv", default=""),
             )
             result: Any = {"workflow_id": wf_id, "workflow": summary}
         elif action == "update_step":

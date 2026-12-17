@@ -13,6 +13,7 @@ from typing import Any
 MAX_WORKFLOWS = 50
 MAX_LOGS_PER_WORKFLOW = 500
 MAX_FILE_ACTIVITIES_PER_WORKFLOW = 300
+DEFAULT_AGENT_NAME = "Main Agent"
 
 VALID_STEP_STATUSES = ("pending", "running", "done", "error", "skipped")
 VALID_LOG_LEVELS = ("info", "success", "warn", "error")
@@ -62,6 +63,22 @@ class WorkflowStore:
         self._workflows: dict[str, dict[str, Any]] = {}
         self._active_workflow_id: str | None = None
 
+    def _resolve_agent_name_unlocked(
+        self,
+        workflow: dict[str, Any],
+        raw_name: str,
+        *,
+        fallback_default: bool = True,
+    ) -> str:
+        """Resolve an agent identifier, mapping legacy 'MainAgent' when using the default root."""
+        default_agent = workflow.get("default_agent", DEFAULT_AGENT_NAME)
+        cleaned = (raw_name or "").strip()
+        if not cleaned:
+            return default_agent if fallback_default else ""
+        if cleaned == "MainAgent" and default_agent == DEFAULT_AGENT_NAME:
+            return DEFAULT_AGENT_NAME
+        return cleaned
+
     def _ensure_agent_unlocked(
         self,
         workflow: dict[str, Any],
@@ -70,9 +87,8 @@ class WorkflowStore:
         ts: str | None = None,
     ) -> dict[str, Any]:
         """Ensure an agent node exists in the workflow's agent map and return it."""
-        default_agent = workflow.get("default_agent", "MainAgent")
-        name = (agent_name or "").strip() or default_agent
-        parent = (parent_agent or "").strip()
+        name = self._resolve_agent_name_unlocked(workflow, agent_name)
+        parent = self._resolve_agent_name_unlocked(workflow, parent_agent, fallback_default=False)
         if parent == name:
             parent = ""
 
@@ -179,7 +195,7 @@ class WorkflowStore:
         entry = {
             "ts": ts or _now_str(),
             "level": level if level in VALID_LOG_LEVELS else "info",
-            "agent": agent_name or workflow.get("default_agent", "MainAgent"),
+            "agent": agent_name or workflow.get("default_agent", DEFAULT_AGENT_NAME),
             "message": message,
         }
         logs = workflow["logs"]
@@ -211,10 +227,12 @@ class WorkflowStore:
         self,
         task_title: str,
         step_titles: list[str],
-        default_agent: str = "MainAgent",
+        default_agent: str = DEFAULT_AGENT_NAME,
         workflow_id: str | None = None,
         conversation_id: str = "",
         conversation_title: str = "",
+        client_name: str = "",
+        client_version: str = "",
     ) -> tuple[str, dict[str, Any]]:
         """Initialize a new workflow and set it as active."""
         if not task_title or not task_title.strip():
@@ -225,7 +243,7 @@ class WorkflowStore:
         now_str = _now_str()
         now_ts = time.time()
         wf_id = (workflow_id or "").strip() or f"wf-{uuid.uuid4().hex[:8]}"
-        agent = (default_agent or "").strip() or "MainAgent"
+        agent = (default_agent or "").strip() or DEFAULT_AGENT_NAME
 
         steps = [
             {
@@ -250,6 +268,8 @@ class WorkflowStore:
             "conversation_id": (conversation_id or "").strip() or "default",
             "conversation_title": (conversation_title or "").strip(),
             "default_agent": agent,
+            "client_name": (client_name or "").strip(),
+            "client_version": (client_version or "").strip(),
             "status": "running",
             "summary": "",
             "created_at": now_str,
@@ -345,7 +365,7 @@ class WorkflowStore:
             if detail:
                 step["detail"] = detail
             if agent_name:
-                step["agent"] = agent_name
+                step["agent"] = self._resolve_agent_name_unlocked(workflow, agent_name)
             if clean_file:
                 step["active_file"] = clean_file
                 step["file_action"] = resolved_action
@@ -437,7 +457,7 @@ class WorkflowStore:
                     raise IndexError(f"after_step {after_step} is out of range (0..{len(steps)}).")
                 insert_pos = after_step
 
-            agent = (agent_name or "").strip() or workflow.get("default_agent", "MainAgent")
+            agent = self._resolve_agent_name_unlocked(workflow, agent_name)
             new_step = {
                 "id": insert_pos + 1,
                 "agent": agent,
@@ -483,7 +503,7 @@ class WorkflowStore:
         with self._lock:
             workflow = self._resolve_workflow_unlocked(workflow_id)
             workflow["updated_at"] = now_str
-            resolved_agent = (agent_name or "").strip() or workflow.get("default_agent", "MainAgent")
+            resolved_agent = self._resolve_agent_name_unlocked(workflow, agent_name)
             self._ensure_agent_unlocked(workflow, resolved_agent, ts=now_str)
             self._append_log(
                 workflow,
@@ -582,7 +602,7 @@ class WorkflowStore:
                 workflow,
                 msg,
                 level=_status_to_log_level(status),
-                agent_name=workflow.get("default_agent", "MainAgent"),
+                agent_name=workflow.get("default_agent", DEFAULT_AGENT_NAME),
                 ts=now_str,
             )
             return self._summarize_workflow(workflow)

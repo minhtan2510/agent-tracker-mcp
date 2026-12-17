@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tempfile
 import time
 import unittest
 import urllib.request
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from agent_tracker_mcp.installer import (
     AGENT_TRACKER_RULES_BLOCK,
@@ -106,7 +108,7 @@ class WorkflowStoreTests(unittest.TestCase):
 
     def test_agent_hierarchy_and_report_file_activity(self) -> None:
         store = WorkflowStore(max_file_activities_per_workflow=3)
-        wf_id, _ = store.init_workflow("Refactor UI", ["Scan", "Edit UI"], "MainAgent")
+        wf_id, _ = store.init_workflow("Refactor UI", ["Scan", "Edit UI"], "Main Agent")
 
         store.update_step(
             wf_id,
@@ -114,7 +116,7 @@ class WorkflowStoreTests(unittest.TestCase):
             "running",
             "Scanning state",
             agent_name="Researcher",
-            parent_agent="MainAgent",
+            parent_agent="Main Agent",
             active_file="tracker/state.py",
             file_action="read",
         )
@@ -124,7 +126,7 @@ class WorkflowStoreTests(unittest.TestCase):
             action="search",
             file_path="tracker/server.py",
             detail="Finding routes",
-            parent_agent="MainAgent",
+            parent_agent="Main Agent",
         )
         store.report_file_activity(
             wf_id,
@@ -132,7 +134,7 @@ class WorkflowStoreTests(unittest.TestCase):
             action="edit",
             file_path="tracker/static/dashboard.html",
             detail="Updating Bezier curves",
-            parent_agent="MainAgent",
+            parent_agent="Main Agent",
         )
         store.report_file_activity(
             wf_id,
@@ -151,7 +153,10 @@ class WorkflowStoreTests(unittest.TestCase):
         state = store.get_workflow_state(wf_id)
         self.assertIsNotNone(state)
         self.assertIn("Researcher", state["agents"])
-        self.assertEqual(state["agents"]["Researcher"]["parent"], "MainAgent")
+        self.assertEqual(state["agents"]["Researcher"]["parent"], "Main Agent")
+        # Legacy 'MainAgent' parent alias maps cleanly onto 'Main Agent' root.
+        self.assertEqual(state["agents"]["UI Refactorer"]["parent"], "Main Agent")
+        self.assertNotIn("MainAgent", state["agents"])
         self.assertEqual(state["steps"][0]["active_file"], "tracker/state.py")
         self.assertEqual(state["steps"][0]["file_action"], "read")
         self.assertEqual(state["agents"]["Researcher"]["active_file"], "tracker/server.py")
@@ -194,6 +199,21 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertIn("logsSectionHtml", html)
         self.assertIn("has-branch-port", html)
         self.assertIn("step-toggle-chevron", html)
+        self.assertIn("client_antigravity", html)
+        self.assertIn("client_claude", html)
+        self.assertIn("matchClientMeta", html)
+        self.assertIn("Main Agent", html)
+        self.assertIn("node-agent-pod", html)
+        self.assertIn("node-subagent-card", html)
+        self.assertIn("pod-header", html)
+        self.assertIn("pod-body", html)
+        self.assertIn("wing-left", html)
+        self.assertIn("wing-right", html)
+        self.assertIn("hub-glow", html)
+        self.assertIn("edge-halo", html)
+        self.assertIn("step-num-box", html)
+        self.assertIn("data-live-card-dur", html)
+        self.assertIn("Math.floor(Math.max(0, sec))", html)
         self.assertNotIn("step-handle-count", html)
         self.assertNotIn("Chưa truy cập file", html)
         self.assertNotIn("Đang chờ thực hiện...", html)
@@ -223,7 +243,7 @@ class WorkflowStoreTests(unittest.TestCase):
 
     def test_auto_complete_prior_running_step_and_compact_state(self) -> None:
         store = WorkflowStore()
-        wf_id, _ = store.init_workflow("Auto Advance", ["Step 1", "Step 2", "Step 3"], "MainAgent")
+        wf_id, _ = store.init_workflow("Auto Advance", ["Step 1", "Step 2", "Step 3"], "Main Agent")
 
         store.update_step(wf_id, 1, "running", "Working on 1", agent_name="WorkerA")
         act_auto = store.report_file_activity(wf_id, "WorkerA", "research", "OAuth2 PKCE", "Checking spec")
@@ -274,14 +294,31 @@ class WorkflowStoreTests(unittest.TestCase):
             mcp_mod._current_workflow_id = None
             mcp_mod._url_announced = False
 
-            init_out = mcp_mod.init_workflow("Compact WF", ["S1", "S2"])
+            class _ClientInfo:
+                def __init__(self, name: str, version: str) -> None:
+                    self.name = name
+                    self.version = version
+
+            class _ClientParams:
+                def __init__(self, name: str, version: str) -> None:
+                    self.client_info = _ClientInfo(name, version)
+
+            class _Session:
+                def __init__(self, name: str, version: str) -> None:
+                    self.client_params = _ClientParams(name, version)
+
+            class _Ctx:
+                def __init__(self, name: str, version: str) -> None:
+                    self.session = _Session(name, version)
+
+            init_out = mcp_mod.init_workflow("Compact WF", ["S1", "S2"], ctx=_Ctx("claude-code", "2.1.0"))
             self.assertTrue(init_out.startswith("ok wf-"))
             self.assertIn("http://", init_out)
             first_wf_id = init_out.split()[1]
 
-            self.assertEqual(mcp_mod.update_step(1, "running", d="Working", ag="MainAgent", f="a.py", a="read"), "ok")
+            self.assertEqual(mcp_mod.update_step(1, "running", d="Working", ag="Main Agent", f="a.py", a="read"), "ok")
             self.assertEqual(
-                mcp_mod.report_file_activity("MainAgent", "edit", "a.py", d="Updated"),
+                mcp_mod.report_file_activity("Main Agent", "edit", "a.py", d="Updated"),
                 "ok",
             )
             self.assertEqual(mcp_mod.add_step("S3"), "ok #3")
@@ -290,9 +327,23 @@ class WorkflowStoreTests(unittest.TestCase):
             state_out = mcp_mod.get_workflow_state()
             self.assertNotIn("\n", state_out)
             self.assertIn('"task_title":"Compact WF"', state_out)
+            self.assertIn('"default_agent":"Main Agent"', state_out)
+            self.assertIn('"client_name":"claude-code"', state_out)
+            self.assertIn('"client_version":"2.1.0"', state_out)
             self.assertNotIn('"started_ts"', state_out)
             self.assertNotIn('"finished_ts"', state_out)
             self.assertTrue(mcp_mod.finish_workflow("done", "all set").startswith("ok done "))
+
+            # Generic VS Code handshake under Antigravity host resolves to 'antigravity'.
+            with mock.patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "1", "ANTIGRAVITY_LS_VERSION": "1.99"}):
+                ag_name, ag_ver = mcp_mod._extract_client_metadata(_Ctx("vscode", ""))
+            self.assertEqual(ag_name, "antigravity")
+            self.assertEqual(ag_ver, "1.99")
+
+            # Unknown client with clean env leaves client_name empty.
+            with mock.patch.dict(os.environ, {}, clear=True):
+                empty_name, empty_ver = mcp_mod._extract_client_metadata(None)
+            self.assertEqual((empty_name, empty_ver), ("", ""))
 
             # Second workflow omits URL announcement and supports explicit wf on get/finish.
             second_init_out = mcp_mod.init_workflow("Second WF", ["S1"])

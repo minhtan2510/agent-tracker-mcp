@@ -6,10 +6,15 @@ import json
 import os
 import threading
 import webbrowser
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 
 from agent_tracker_mcp.server import DEFAULT_DISPLAY_HOST, DEFAULT_PORT, TrackerRuntime
-from agent_tracker_mcp.state import VALID_FILE_ACTIONS, VALID_LOG_LEVELS, VALID_STEP_STATUSES
+from agent_tracker_mcp.state import (
+    DEFAULT_AGENT_NAME,
+    VALID_FILE_ACTIONS,
+    VALID_LOG_LEVELS,
+    VALID_STEP_STATUSES,
+)
 
 mcp = MCPServer("agent-tracker")
 runtime = TrackerRuntime()
@@ -38,15 +43,59 @@ def _resolve_target_workflow_id(workflow_id: str) -> str | None:
         return _current_workflow_id
 
 
+def _extract_client_metadata(ctx: Context | None) -> tuple[str, str]:
+    """Read connected MCP client name and version from handshake or safe env hints."""
+    name = ""
+    version = ""
+    if ctx is not None:
+        try:
+            session = ctx.session
+        except Exception:
+            session = None
+        if session is not None:
+            client_params = getattr(session, "client_params", None)
+            if client_params is not None:
+                client_info = getattr(client_params, "client_info", None) or getattr(
+                    client_params, "clientInfo", None
+                )
+                if client_info is not None:
+                    name = str(getattr(client_info, "name", "") or "").strip()
+                    version = str(getattr(client_info, "version", "") or "").strip()
+
+    lower_name = name.lower()
+    if not name or (
+        "vscode" in lower_name
+        or "visual studio" in lower_name
+        or "language_server" in lower_name
+        or "langserver" in lower_name
+    ):
+        if os.environ.get("ANTIGRAVITY_AGENT") or os.environ.get("ANTIGRAVITY_LS_ADDRESS"):
+            return "antigravity", version or os.environ.get("ANTIGRAVITY_LS_VERSION", "").strip()
+        if not name:
+            if os.environ.get("CURSOR_TRACE_ID") or os.environ.get("CURSOR_CLI"):
+                return "cursor", version
+            if os.environ.get("WINDSURF_IPC_HOOK") or os.environ.get("CODEIUM_EDITOR"):
+                return "windsurf", version
+            if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
+                return "claude-code", version
+            if os.environ.get("GEMINI_CLI"):
+                return "gemini-cli", version
+            if os.environ.get("CODEX_SANDBOX") or os.environ.get("CODEX_THREAD_ID"):
+                return "codex", version
+    return name, version
+
+
 @mcp.tool()
 def init_workflow(
     t: str,
     st: list[str],
-    ag: str = "MainAgent",
+    ag: str = DEFAULT_AGENT_NAME,
+    ctx: Context | None = None,
 ) -> str:
     """Start workflow and return wf_id. t=title, st=step titles, ag=default agent."""
     global _current_workflow_id
     _ensure_started()
+    client_name, client_version = _extract_client_metadata(ctx)
     try:
         result = runtime.call(
             "init_workflow",
@@ -54,6 +103,8 @@ def init_workflow(
                 "t": t,
                 "st": st,
                 "ag": ag,
+                "cl": client_name,
+                "cv": client_version,
             },
         )
     except Exception as exc:

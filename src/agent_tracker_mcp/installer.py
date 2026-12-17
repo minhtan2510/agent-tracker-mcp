@@ -24,10 +24,10 @@ AGENT_TRACKER_RULES_BLOCK = """<!-- AGENT_TRACKER_START -->
 When the `agent-tracker` MCP server is available, track progress for execution and multi-step tasks (coding, debugging, refactoring, running commands, multi-file research). Skip tracking for short Q&A, theory questions, or single-step lookups.
 
 ### Workflow
-1. **Start**: Call `init_workflow(t, st, ag?)` before the first action (`t`=task title, `st`=list of step titles, `ag`=default agent, default `"MainAgent"`), then immediately call `update_step(i=1, s="running", ...)` for step 1.
+1. **Start**: Call `init_workflow(t, st, ag?)` before the first action (`t`=task title, `st`=list of step titles, `ag`=default agent, default `"Main Agent"`), then immediately call `update_step(i=1, s="running", ...)` for step 1.
 2. **Track steps**: Call `update_step(i, s, d?, ag?, f?, a?, pa?)` with 1-based step index `i` and status `s` (`pending|running|done|error|skipped`). Setting a step to `"running"` only auto-completes prior `"running"` steps — never skip step 1 or leave earlier steps `"pending"` (mark unused steps `"skipped"`).
 3. **File/research ops (Balanced)**: Pass the step's primary file/query via `f` and action `a` (`read|edit|write|search|research|delete`) directly in `update_step`. Call `report_file_activity(ag, a, f, d?, pa?, i?)` only for additional notable files/ops in the same step (do not spam trivial reads).
-4. **Subagents & changes**: For delegated work, pass `ag="<Role>"` and `pa="MainAgent"`. Use `add_step(t, ag?, after?)` for newly discovered steps and `log_event(m, lv?, ag?)` (`info|success|warn|error`) only for key warnings/errors.
+4. **Subagents & changes**: For delegated work, pass `ag="<Role>"` and `pa="Main Agent"`. Use `add_step(t, ag?, after?)` for newly discovered steps and `log_event(m, lv?, ag?)` (`info|success|warn|error`) only for key warnings/errors.
 5. **Finish**: Always call `finish_workflow(s="done"|"error", d?)` before your final reply.
 
 ### Rules
