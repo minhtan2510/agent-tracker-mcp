@@ -27,7 +27,33 @@ uvx --from git+https://github.com/minhtan2510/agent-tracker-mcp agent-tracker-in
 ```
 
 > [!TIP]
-> Pass `--yes` (`-y`) for non-interactive mode, `--dry-run` to preview changes without writing files, or `--config <path>` to target a specific JSON config file.
+> Pass `--yes` (`-y`) for non-interactive mode, `--dry-run` to preview changes without writing files, `--config <path>` to target a specific JSON config file, or `--no-rules` to skip appending Agent Tracker rules to `~/.gemini/GEMINI.md` (when Antigravity is selected, the installer safely appends an idempotent `<!-- AGENT_TRACKER_START -->` block with a `.bak` backup).
+
+<details>
+<summary>Agent Rules (for Cursor / Claude / manual setup)</summary>
+
+When installing for **Antigravity**, `agent-tracker-install` automatically appends these rules to `~/.gemini/GEMINI.md`. For **Cursor** (`.cursorrules`), **Claude** (`CLAUDE.md`), or manual setups, copy and paste:
+
+```markdown
+<!-- AGENT_TRACKER_START -->
+## Agent Tracker (MCP)
+
+When the `agent-tracker` MCP server is available, track progress for execution and multi-step tasks (coding, debugging, refactoring, running commands, multi-file research). Skip tracking for short Q&A, theory questions, or single-step lookups.
+
+### Workflow
+1. **Start**: Call `init_workflow(t, st, ag?)` before the first action (`t`=task title, `st`=list of step titles, `ag`=default agent, default `"MainAgent"`).
+2. **Track steps**: Call `update_step(i, s, d?, ag?, f?, a?, pa?)` with 1-based step index `i` and status `s` (`pending|running|done|error|skipped`). Setting the next step to `"running"` auto-completes the prior running step.
+3. **File/research ops (Balanced)**: Pass the step's primary file/query via `f` and action `a` (`read|edit|write|search|research|delete`) directly in `update_step`. Call `report_file_activity(ag, a, f, d?, pa?, i?)` only for additional notable files/ops in the same step (do not spam trivial reads).
+4. **Subagents & changes**: For delegated work, pass `ag="<Role>"` and `pa="MainAgent"`. Use `add_step(t, ag?, after?)` for newly discovered steps and `log_event(m, lv?, ag?)` (`info|success|warn|error`) only for key warnings/errors.
+5. **Finish**: Always call `finish_workflow(s="done"|"error", d?)` before your final reply.
+
+### Rules
+- Use the exact short parameter names above (`t`, `st`, `i`, `s`, `d`, `ag`, `f`, `a`, `pa`, `m`, `lv`, `after`, `wf`) when calling `agent-tracker` tools.
+- Never let a tracker failure block the user's task; if a tracker call fails, continue normally.
+<!-- AGENT_TRACKER_END -->
+```
+
+</details>
 
 <details>
 <summary>Manual MCP configuration & local editable install</summary>
@@ -112,13 +138,13 @@ agent-tracker-mcp/
 
 | Tool | Description | Key Arguments |
 | :--- | :--- | :--- |
-| `init_workflow` | Initialize a new workflow and return a compact `ok <id>` response | `task_title`, `step_titles`, `default_agent`, `conversation_id`, `conversation_title` |
-| `update_step` | Update step status (auto-completes prior running steps), agent role, and active file | `step_index`, `status`, `detail`, `agent_name`, `parent_agent`, `active_file`, `file_action` |
-| `report_file_activity` | Log granular file/research ops (`read`, `edit`, `write`, `search`, `research`, `delete`) | `agent_name`, `action`, `file_path`, `detail`, `parent_agent`, `step_index` |
-| `add_step` | Dynamically insert a new pending step into the workflow | `title`, `agent_name`, `after_step` |
-| `log_event` | Append a structured event (`info`, `success`, `warn`, `error`) | `message`, `level`, `agent_name` |
-| `finish_workflow` | Mark a workflow as `done` or `error` and record duration | `status`, `summary` |
-| `get_workflow_state` | Retrieve compact workflow JSON (latest 5 logs/activities by default, stripped internal timestamps) | `workflow_id`, `max_logs`, `max_activities` |
+| `init_workflow` | Initialize a new workflow and return a compact `ok <id>` response | `t`, `st`, `ag` |
+| `update_step` | Update step status (auto-completes prior running steps), agent role, and active file | `i`, `s`, `d`, `ag`, `f`, `a`, `pa` |
+| `report_file_activity` | Log granular file/research ops (`read`, `edit`, `write`, `search`, `research`, `delete`) | `ag`, `a`, `f`, `d`, `pa`, `i` |
+| `add_step` | Dynamically insert a new pending step into the workflow | `t`, `ag`, `after` |
+| `log_event` | Append a structured event (`info`, `success`, `warn`, `error`) | `m`, `lv`, `ag` |
+| `finish_workflow` | Mark a workflow as `done` or `error` and record duration | `s`, `d`, `wf` |
+| `get_workflow_state` | Retrieve compact workflow JSON (latest 5 logs/activities by default, stripped internal timestamps) | `wf` |
 
 ## Configuration
 

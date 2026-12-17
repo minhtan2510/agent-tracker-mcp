@@ -15,6 +15,25 @@ from typing import Any
 DEFAULT_REPO_URL = "git+https://github.com/minhtan2510/agent-tracker-mcp"
 SERVER_KEY = "agent-tracker"
 UI_COMMAND_NAME = "agent-tracker-dashboard"
+RULES_START_MARKER = "<!-- AGENT_TRACKER_START -->"
+RULES_END_MARKER = "<!-- AGENT_TRACKER_END -->"
+
+AGENT_TRACKER_RULES_BLOCK = """<!-- AGENT_TRACKER_START -->
+## Agent Tracker (MCP)
+
+When the `agent-tracker` MCP server is available, track progress for execution and multi-step tasks (coding, debugging, refactoring, running commands, multi-file research). Skip tracking for short Q&A, theory questions, or single-step lookups.
+
+### Workflow
+1. **Start**: Call `init_workflow(t, st, ag?)` before the first action (`t`=task title, `st`=list of step titles, `ag`=default agent, default `"MainAgent"`).
+2. **Track steps**: Call `update_step(i, s, d?, ag?, f?, a?, pa?)` with 1-based step index `i` and status `s` (`pending|running|done|error|skipped`). Setting the next step to `"running"` auto-completes the prior running step.
+3. **File/research ops (Balanced)**: Pass the step's primary file/query via `f` and action `a` (`read|edit|write|search|research|delete`) directly in `update_step`. Call `report_file_activity(ag, a, f, d?, pa?, i?)` only for additional notable files/ops in the same step (do not spam trivial reads).
+4. **Subagents & changes**: For delegated work, pass `ag="<Role>"` and `pa="MainAgent"`. Use `add_step(t, ag?, after?)` for newly discovered steps and `log_event(m, lv?, ag?)` (`info|success|warn|error`) only for key warnings/errors.
+5. **Finish**: Always call `finish_workflow(s="done"|"error", d?)` before your final reply.
+
+### Rules
+- Use the exact short parameter names above (`t`, `st`, `i`, `s`, `d`, `ag`, `f`, `a`, `pa`, `m`, `lv`, `after`, `wf`) when calling `agent-tracker` tools.
+- Never let a tracker failure block the user's task; if a tracker call fails, continue normally.
+<!-- AGENT_TRACKER_END -->"""
 
 _LAUNCHER_PY = '''#!/usr/bin/env python3
 """Open the Agent Tracker Web Dashboard in the default browser."""
@@ -137,6 +156,59 @@ def install_to_config(
 def default_bin_dir() -> Path:
     """Return the standard user-local bin directory (~/.local/bin)."""
     return Path.home() / ".local" / "bin"
+
+
+def default_gemini_rules_path() -> Path:
+    """Return the default Antigravity global rules file path (~/.gemini/GEMINI.md)."""
+    return Path.home() / ".gemini" / "GEMINI.md"
+
+
+def install_gemini_rules(
+    rules_path: Path | None = None,
+    *,
+    force: bool = False,
+    dry_run: bool = False,
+) -> tuple[str, Path | None]:
+    """Safely append or update the Agent Tracker rules block in GEMINI.md.
+
+    Returns:
+        Tuple of (status, backup_path) where status is 'created', 'appended',
+        'updated', or 'skipped'.
+    """
+    target = (rules_path or default_gemini_rules_path()).expanduser()
+    if not target.exists():
+        if not dry_run:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(AGENT_TRACKER_RULES_BLOCK + "\n", encoding="utf-8")
+        return "created", None
+
+    existing = target.read_text(encoding="utf-8")
+    start_idx = existing.find(RULES_START_MARKER)
+    end_idx = existing.find(RULES_END_MARKER)
+
+    if start_idx != -1 and end_idx != -1 and start_idx < end_idx:
+        end_pos = end_idx + len(RULES_END_MARKER)
+        current_block = existing[start_idx:end_pos]
+        if current_block == AGENT_TRACKER_RULES_BLOCK and not force:
+            return "skipped", None
+        new_content = existing[:start_idx] + AGENT_TRACKER_RULES_BLOCK + existing[end_pos:]
+        if not new_content.endswith("\n"):
+            new_content += "\n"
+        status = "updated"
+    else:
+        if existing.strip():
+            new_content = existing.rstrip() + "\n\n" + AGENT_TRACKER_RULES_BLOCK + "\n"
+        else:
+            new_content = AGENT_TRACKER_RULES_BLOCK + "\n"
+        status = "appended"
+
+    if dry_run:
+        return status, None
+
+    backup_path = target.with_name(f"{target.name}.bak")
+    shutil.copy2(target, backup_path)
+    target.write_text(new_content, encoding="utf-8")
+    return status, backup_path
 
 
 def install_ui_launcher(
@@ -292,6 +364,17 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=f"Directory for the global '{UI_COMMAND_NAME}' command (default: ~/.local/bin).",
     )
+    parser.add_argument(
+        "--no-rules",
+        action="store_true",
+        help="Skip appending Agent Tracker rules to ~/.gemini/GEMINI.md.",
+    )
+    parser.add_argument(
+        "--rules-path",
+        type=Path,
+        default=None,
+        help="Explicit path to GEMINI.md rules file (default: ~/.gemini/GEMINI.md).",
+    )
     args = parser.parse_args(argv)
 
     entry = build_server_entry(local=args.local, repo_url=args.repo_url)
@@ -331,6 +414,30 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 bak_note = f" (backup: {backup_path})" if backup_path else ""
                 print(f"{prefix}[OK] {label} ({path}): {status}{bak_note}.")
+
+    should_install_rules = (not args.no_rules) and (
+        args.rules_path is not None or any(label == "Antigravity" for label, _ in targets)
+    )
+    if should_install_rules:
+        rules_target = (args.rules_path or default_gemini_rules_path()).expanduser()
+        proceed_rules = True
+        if not args.yes and not args.dry_run:
+            answer = input(
+                f"Append/update Agent Tracker rules in {rules_target}? [Y/n]: "
+            ).strip().lower()
+            proceed_rules = answer in ("", "y", "yes")
+        if proceed_rules:
+            rules_status, rules_bak = install_gemini_rules(
+                rules_target,
+                force=args.force,
+                dry_run=args.dry_run,
+            )
+            prefix = "[DRY-RUN] " if args.dry_run else ""
+            if rules_status == "skipped":
+                print(f"{prefix}[SKIP] Antigravity Rules ({rules_target}): already up to date.")
+            else:
+                bak_note = f" (backup: {rules_bak})" if rules_bak else ""
+                print(f"{prefix}[OK] Antigravity Rules ({rules_target}): {rules_status}{bak_note}.")
 
     launcher_path: Path | None = None
     launcher_in_path = True

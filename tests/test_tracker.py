@@ -12,7 +12,11 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from agent_tracker_mcp.installer import (
+    AGENT_TRACKER_RULES_BLOCK,
+    RULES_END_MARKER,
+    RULES_START_MARKER,
     build_server_entry,
+    install_gemini_rules,
     install_to_config,
     install_ui_launcher,
     main as installer_main,
@@ -539,6 +543,79 @@ class InstallerTests(unittest.TestCase):
             self.assertIn("agent-tracker-dashboard", output)
             self.assertIn("http://agent-tracker.localhost:8765", output)
             self.assertIn("http://127.0.0.1:8765", output)
+
+    def test_install_gemini_rules_create_append_update_and_skip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rules_path = Path(tmpdir) / "GEMINI.md"
+
+            # 1. Create new rules file.
+            status, bak = install_gemini_rules(rules_path)
+            self.assertEqual(status, "created")
+            self.assertIsNone(bak)
+            content = rules_path.read_text(encoding="utf-8")
+            self.assertIn(RULES_START_MARKER, content)
+            self.assertIn(RULES_END_MARKER, content)
+            self.assertIn("init_workflow(t, st, ag?)", content)
+
+            # 2. Append to existing custom rules and create .bak backup.
+            rules_path.write_text("# My Personal Rules\n- Always reply concisely.\n", encoding="utf-8")
+            status, bak = install_gemini_rules(rules_path)
+            self.assertEqual(status, "appended")
+            self.assertIsNotNone(bak)
+            self.assertTrue(bak.exists())
+            appended = rules_path.read_text(encoding="utf-8")
+            self.assertIn("# My Personal Rules", appended)
+            self.assertIn("Always reply concisely.", appended)
+            self.assertIn(AGENT_TRACKER_RULES_BLOCK, appended)
+
+            # 3. Skip when already up to date (idempotent).
+            status, _ = install_gemini_rules(rules_path)
+            self.assertEqual(status, "skipped")
+            self.assertEqual(rules_path.read_text(encoding="utf-8").count(RULES_START_MARKER), 1)
+
+            # 4. Update only between markers when outdated, preserving surrounding text.
+            stale = (
+                "# Top Rule\n\n"
+                f"{RULES_START_MARKER}\nold rules here\n{RULES_END_MARKER}\n\n"
+                "# Bottom Rule\n"
+            )
+            rules_path.write_text(stale, encoding="utf-8")
+            status, dry_bak = install_gemini_rules(rules_path, dry_run=True)
+            self.assertEqual(status, "updated")
+            self.assertIsNone(dry_bak)
+            self.assertIn("old rules here", rules_path.read_text(encoding="utf-8"))
+
+            status, bak = install_gemini_rules(rules_path)
+            self.assertEqual(status, "updated")
+            self.assertIsNotNone(bak)
+            updated = rules_path.read_text(encoding="utf-8")
+            self.assertIn("# Top Rule", updated)
+            self.assertIn("# Bottom Rule", updated)
+            self.assertNotIn("old rules here", updated)
+            self.assertIn(AGENT_TRACKER_RULES_BLOCK, updated)
+
+    def test_main_installs_gemini_rules_with_rules_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = Path(tmpdir) / "mcp_config.json"
+            rules_path = Path(tmpdir) / "GEMINI.md"
+            bin_dir = Path(tmpdir) / "bin"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = installer_main(
+                    [
+                        "--config",
+                        str(cfg_path),
+                        "--rules-path",
+                        str(rules_path),
+                        "--bin-dir",
+                        str(bin_dir),
+                        "--yes",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertTrue(rules_path.exists())
+            self.assertIn(RULES_START_MARKER, rules_path.read_text(encoding="utf-8"))
+            self.assertIn("[OK] Antigravity Rules", buf.getvalue())
 
 
 if __name__ == "__main__":
