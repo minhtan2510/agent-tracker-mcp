@@ -618,16 +618,14 @@
     0% { opacity: 0; transform: scale(0.94); }
     100% { opacity: 1; transform: scale(1); }
   }
-  @keyframes stepHaloPulse {
-    0% {
-      box-shadow: 0 0 0 0 rgba(255, 159, 10, 0.52), 0 0 28px rgba(255, 159, 10, 0.22), 0 12px 30px rgba(0, 0, 0, 0.44);
-    }
-    65% {
-      box-shadow: 0 0 0 11px rgba(255, 159, 10, 0), 0 0 34px rgba(255, 159, 10, 0.28), 0 12px 30px rgba(0, 0, 0, 0.44);
-    }
-    100% {
-      box-shadow: 0 0 28px rgba(255, 159, 10, 0.16), 0 12px 30px rgba(0, 0, 0, 0.44);
-    }
+  @property --trace-angle {
+    syntax: "<angle>";
+    initial-value: 0deg;
+    inherits: false;
+  }
+  @keyframes borderTraceSpin {
+    from { --trace-angle: 0deg; }
+    to { --trace-angle: 360deg; }
   }
 
   /* Agent Node Cards */
@@ -657,9 +655,6 @@
   }
   .node-card.node-entering {
     animation: nodeEnter 0.32s var(--ease-apple);
-  }
-  .node-card.step-just-activated {
-    animation: stepHaloPulse 0.72s var(--ease-apple);
   }
   .node-card:hover {
     transform: translateY(-2px);
@@ -790,16 +785,6 @@
   .sub-tag { font-size: 11.5px; font-weight: 500; line-height: 1.25; color: var(--sub-text); }
   .node-root-card .sub-tag { color: var(--label-2); }
 
-  .status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--label-3); }
-  .status-done .status-dot { background: #32c759; }
-  .status-running .status-dot {
-    background: #f59e0b;
-    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.20);
-    animation: pulseDot 1.6s var(--ease-apple) infinite;
-  }
-  .status-error .status-dot { background: #ef4444; }
-  .status-pending .status-dot { background: var(--label-3); }
-
   .node-step {
     font-size: 12px;
     line-height: 1.4;
@@ -820,7 +805,12 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .node-card, .guide-ring, .edge-line, .graph-stage.camera-animating { transition: none !important; }
-    .node-card.node-entering, .node-card.step-just-activated { animation: none !important; }
+    .node-card.node-entering { animation: none !important; }
+    .node-card.node-step-card.status-running {
+      animation: none !important;
+      border-color: var(--orange-border);
+      background-image: none;
+    }
   }
 
   /* Step Ticket Card (248px quiet graphite, 2px crisp border, no vertical bar) */
@@ -835,7 +825,19 @@
   .node-card.node-step-card.wing-right.has-branch-port { padding-right: 24px; }
   .node-card.node-step-card.wing-left.has-branch-port { padding-left: 24px; }
   .node-card.node-step-card.status-done { border-color: rgba(50, 199, 89, 0.36); }
-  .node-card.node-step-card.status-running { border-color: var(--orange-border); background: #18171c; }
+  .node-card.node-step-card.status-running {
+    border-color: transparent;
+    background-clip: padding-box, border-box;
+    background-origin: border-box;
+    background-image:
+      linear-gradient(#18171c, #18171c),
+      conic-gradient(from var(--trace-angle),
+        rgba(245, 158, 11, 0.22) 0deg,
+        rgba(245, 158, 11, 0.94) 54deg,
+        rgba(245, 158, 11, 0.22) 110deg,
+        rgba(245, 158, 11, 0.22) 360deg);
+    animation: borderTraceSpin 2.4s linear infinite;
+  }
   .node-card.node-step-card.status-error { border-color: var(--red-border); background: #1a1518; }
   .node-card.node-step-card.status-pending { opacity: 0.68; border-color: rgba(240, 242, 248, 0.11); }
 
@@ -876,6 +878,9 @@
     line-height: 1.25;
     color: var(--label-3);
   }
+  .node-step-card.status-running .step-meta-row { color: #f59e0b; }
+  .node-step-card.status-done .step-meta-row { color: rgba(75, 216, 107, 0.84); }
+  .node-step-card.status-error .step-meta-row { color: rgba(239, 68, 68, 0.88); }
 
   .node-card.node-action-card {
     width: 216px;
@@ -1283,7 +1288,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .edge-particle { display: none; }
-    .edge-line.running, .pill-live::before, .status-running .status-dot, .wf-dot.running { animation: none !important; }
+    .edge-line.running, .pill-live::before, .wf-dot.running { animation: none !important; }
     .node-card, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .step-toggle-chevron { transition: none !important; }
   }
 </style>
@@ -2550,13 +2555,11 @@ function updateTopbarMeta(wf, agentCount) {
 }
 
 let lastMountedWorkflowId = null;
-const prevNodeStatusMap = new Map();
 
 function mountGraph(nodes, wfId = null) {
   const isWorkflowSwitch = wfId !== lastMountedWorkflowId;
   if (!nodes.length || isWorkflowSwitch) {
     nodeEls.clear();
-    prevNodeStatusMap.clear();
     stage.querySelectorAll('.node-card').forEach(el => el.remove());
     lastMountedWorkflowId = nodes.length ? wfId : null;
   }
@@ -2601,8 +2604,7 @@ function mountGraph(nodes, wfId = null) {
           ? ' node-action-card node-action-more'
           : (a.isRootCenter ? ' node-agent-pod node-root-card' : ' node-agent-pod node-subagent-card');
     const keepEntering = card.classList.contains('node-entering') ? ' node-entering' : '';
-    const keepHalo = card.classList.contains('step-just-activated') ? ' step-just-activated' : '';
-    card.className = `node-card${typeClass} status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}${keepEntering}${keepHalo}`;
+    card.className = `node-card${typeClass} status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}${keepEntering}`;
     card.style.left = a.x + 'px';
     card.style.top = a.y + 'px';
     card.setAttribute('role', 'button');
@@ -2649,7 +2651,6 @@ function mountGraph(nodes, wfId = null) {
         <div class="node-title-row">
           <span class="act-badge act-${escapeHtml(a.actionType)}">${escapeHtml(a.actionType)}</span>
           ${countBadge}
-          <div class="status-dot"></div>
         </div>
         <div class="node-name mono" title="${escapeHtml(a.filePath)}">${escapeHtml(a.name)}</div>
         ${detailMarkup}
@@ -2687,7 +2688,6 @@ function mountGraph(nodes, wfId = null) {
           <div class="node-title-wrap">
             <div class="node-title-row">
               <div class="node-name" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</div>
-              <div class="status-dot"></div>
             </div>
             <div class="step-meta-row mono"><span data-live-card-dur="${escapeHtml(a.stepData.id)}">${escapeHtml(durPrefix)}</span><span>${escapeHtml(statusStr)}</span></div>
           </div>
@@ -2704,7 +2704,6 @@ function mountGraph(nodes, wfId = null) {
           <div class="node-title-wrap">
             <div class="node-title-row">
               <div class="node-name" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</div>
-              <div class="status-dot"></div>
             </div>
             <div class="sub-tag">${escapeHtml(a.role)}</div>
           </div>
@@ -2740,20 +2739,7 @@ function mountGraph(nodes, wfId = null) {
         setTimeout(clearEnter, 360);
       }
     }
-
-    const prevStatus = prevNodeStatusMap.get(a.id);
-    if (isStep && a.status === 'running' && prevStatus && prevStatus !== 'running') {
-      card.classList.remove('node-entering', 'step-just-activated');
-      void card.offsetWidth;
-      card.classList.add('step-just-activated');
-      const clearHalo = () => card.classList.remove('step-just-activated');
-      card.addEventListener('animationend', clearHalo, { once: true });
-      setTimeout(clearHalo, 760);
-    }
   });
-
-  prevNodeStatusMap.clear();
-  nodes.forEach(a => prevNodeStatusMap.set(a.id, a.status));
 
   // 2. Render hub spotlight behind root and draw bilateral Bezier curves (no arrowheads)
   const map = Object.fromEntries(nodes.map(n => [n.id, n]));
@@ -2808,13 +2794,13 @@ function mountGraph(nodes, wfId = null) {
             ? '#3fb950'
             : '#52586b';
 
-    if (isRunning || isSub) {
+    if (isRunning || isSub || isDone || isError) {
       const halo = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       halo.setAttribute('d', d);
       halo.setAttribute('class', 'edge-halo');
       halo.setAttribute('stroke', color);
-      halo.setAttribute('stroke-width', isRunning ? '6' : '6.5');
-      halo.setAttribute('stroke-opacity', isPending ? '0.05' : (isRunning ? '0.13' : '0.10'));
+      halo.setAttribute('stroke-width', isRunning ? '6' : (isSub ? '6.5' : '5.5'));
+      halo.setAttribute('stroke-opacity', isPending ? '0.05' : (isRunning ? '0.13' : (isSub ? '0.10' : '0.08')));
       edgesSvg.appendChild(halo);
     }
 
@@ -2822,8 +2808,8 @@ function mountGraph(nodes, wfId = null) {
     line.setAttribute('d', d);
     line.setAttribute('class', isRunning ? 'edge-line running' : 'edge-line');
     line.setAttribute('stroke', color);
-    line.setAttribute('stroke-width', isSub ? '2.2' : (isRunning ? '2.0' : '1.5'));
-    line.setAttribute('stroke-opacity', isPending ? '0.40' : (isSub ? '0.68' : (isRunning ? '0.88' : (isDone ? '0.56' : '0.58'))));
+    line.setAttribute('stroke-width', isSub ? '2.2' : (isPending ? '1.5' : '2.0'));
+    line.setAttribute('stroke-opacity', isPending ? '0.40' : (isRunning ? '0.88' : (isError ? '0.84' : (isDone ? '0.78' : '0.72'))));
     edgesSvg.appendChild(line);
 
     if (isRunning) {
