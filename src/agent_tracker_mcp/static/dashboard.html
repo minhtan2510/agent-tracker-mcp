@@ -576,8 +576,12 @@
     height: 540px;
     transform-origin: 0 0;
   }
-  .graph-stage.camera-animating {
-    transition: transform 0.42s var(--ease-apple);
+  .graph-stage.stage-switching {
+    animation: stageCrossFade 0.22s var(--ease-apple);
+  }
+  @keyframes stageCrossFade {
+    0% { opacity: 0; }
+    100% { opacity: 1; }
   }
 
   svg.edges-layer {
@@ -609,14 +613,19 @@
   }
   .edge-particle {
     pointer-events: none;
+    transition: opacity 0.16s var(--ease-apple);
   }
   @keyframes pulseDot {
     0%, 100% { transform: scale(1); opacity: 1; }
     50% { transform: scale(1.38); opacity: 0.55; }
   }
   @keyframes nodeEnter {
-    0% { opacity: 0; transform: scale(0.94); }
+    0% { opacity: 0; transform: scale(0.95); }
     100% { opacity: 1; transform: scale(1); }
+  }
+  @keyframes inspBodyFade {
+    0% { opacity: 0; transform: translateY(4px); }
+    100% { opacity: 1; transform: translateY(0); }
   }
   @property --trace-angle {
     syntax: "<angle>";
@@ -628,7 +637,7 @@
     to { --trace-angle: 360deg; }
   }
 
-  /* Agent Node Cards */
+  /* Agent Node Cards (2D FLIP GPU spring during motion, static DOM left/top when settled for sharp zoomed text) */
   .node-card {
     position: absolute;
     width: 256px;
@@ -643,18 +652,29 @@
     padding: 14px;
     cursor: pointer;
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
+    transform-origin: center center;
     transition:
-      left 0.32s var(--ease-apple),
-      top 0.32s var(--ease-apple),
-      transform 0.24s var(--ease-apple),
-      box-shadow 0.24s var(--ease-apple),
-      border-color 0.24s var(--ease-apple),
-      background-color 0.24s var(--ease-apple),
-      opacity 0.24s var(--ease-apple);
+      transform 0.22s var(--ease-apple),
+      box-shadow 0.22s var(--ease-apple),
+      border-color 0.22s var(--ease-apple),
+      background-color 0.22s var(--ease-apple);
     z-index: 2;
   }
+  .node-card.spring-active {
+    transition:
+      box-shadow 0.22s var(--ease-apple),
+      border-color 0.22s var(--ease-apple),
+      background-color 0.22s var(--ease-apple);
+  }
   .node-card.node-entering {
-    animation: nodeEnter 0.32s var(--ease-apple);
+    animation: nodeEnter 0.26s var(--ease-apple);
+  }
+  .node-card.node-exiting {
+    pointer-events: none;
+    z-index: 1;
+  }
+  .node-card.node-action-card {
+    z-index: 1;
   }
   .node-card:hover {
     transform: translateY(-2px);
@@ -683,6 +703,7 @@
     border: 2px solid rgba(64, 156, 255, 0.62);
     background: var(--bg-root);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+    z-index: 3;
   }
   .node-card.node-root-card.status-running {
     border-color: var(--accent-text);
@@ -804,8 +825,8 @@
     transition: rx 0.32s var(--ease-apple), ry 0.32s var(--ease-apple), cx 0.32s var(--ease-apple), cy 0.32s var(--ease-apple);
   }
   @media (prefers-reduced-motion: reduce) {
-    .node-card, .guide-ring, .edge-line, .graph-stage.camera-animating { transition: none !important; }
-    .node-card.node-entering { animation: none !important; }
+    .node-card, .guide-ring, .edge-line, .edge-particle, .step-file-slot { transition: none !important; }
+    .node-card.node-entering, .graph-stage.stage-switching, .insp-body.insp-switching { animation: none !important; }
     .node-card.node-step-card.status-running {
       animation: none !important;
       border-color: var(--orange-border);
@@ -927,10 +948,16 @@
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
     cursor: pointer;
     transition:
-      background-color 0.18s var(--ease-apple),
-      border-color 0.18s var(--ease-apple),
-      color 0.18s var(--ease-apple),
-      transform 0.18s var(--ease-apple);
+      background-color 0.14s var(--ease-apple),
+      border-color 0.14s var(--ease-apple),
+      color 0.14s var(--ease-apple),
+      transform 0.14s var(--ease-apple);
+  }
+  .step-toggle-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
   }
   .wing-right .step-toggle-btn { left: 100%; }
   .wing-left .step-toggle-btn { left: 0%; }
@@ -951,7 +978,7 @@
     width: 12px;
     height: 12px;
     display: block;
-    transition: transform 0.22s var(--ease-apple);
+    transition: transform 0.18s var(--ease-apple);
   }
   .step-toggle-btn.expanded {
     background: var(--bg-root-head);
@@ -1032,6 +1059,24 @@
   }
   .step-row.clickable { cursor: pointer; transition: background 0.15s ease; }
   .step-row.clickable:hover { background: rgba(255, 255, 255, 0.04); }
+  .step-file-slot {
+    overflow: hidden;
+    max-height: 36px;
+    opacity: 1;
+    transition:
+      max-height 0.18s var(--ease-apple),
+      opacity 0.15s var(--ease-apple),
+      margin-top 0.18s var(--ease-apple);
+  }
+  .step-file-slot.collapsed {
+    max-height: 0px;
+    opacity: 0;
+    margin-top: -10px;
+    pointer-events: none;
+  }
+  .step-file-slot .node-file {
+    margin-top: 0;
+  }
   .node-file {
     margin-top: auto;
     display: flex;
@@ -1135,6 +1180,9 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
+  }
+  .insp-body.insp-switching {
+    animation: inspBodyFade 0.16s var(--ease-apple);
   }
   .insp-block-head {
     display: flex;
@@ -1463,10 +1511,32 @@ let panY = 0;
 let followMode = true;
 let followManuallyDisabled = false;
 let followResumeTimer = null;
-let cameraAnimTimer = null;
+let motionRafId = null;
+let lastMotionTs = 0;
+let panelRecenteringUntil = 0;
+const cameraSpring = {
+  panX: { v: 0, vel: 0 },
+  panY: { v: 0, vel: 0 },
+  zoom: { v: 1, vel: 0 },
+  tx: 0,
+  ty: 0,
+  tz: 1,
+  active: false,
+};
+const nodeSprings = new Map();
+let activeEdgeSpecs = [];
+let activeHubSpotEl = null;
+let activeHubRootId = null;
+let stageSwitchTimer = null;
+let lastInspectorSelectionKey = null;
 let lastFocusedNodeSignature = null;
 let lastMountedGraphSignature = null;
 let lastRenderedNodes = [];
+const reducedMotionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+function prefersReducedMotion() {
+  return reducedMotionMql.matches;
+}
 
 const appEl = document.getElementById('app');
 const sidebarEl = document.getElementById('sidebar-panel');
@@ -1575,6 +1645,23 @@ function getSelectedWorkflow() {
     if (found) return found;
   }
   return workflows.find(w => w.id === currentSnapshot.active_workflow_id) || workflows[0];
+}
+
+function estHeight(n) {
+  if (!n) return NODE_H_EST;
+  if (n.nodeType === 'action-more') return 64;
+  if (n.nodeType === 'action') {
+    const hasSub = Boolean(n.detail && n.detail !== n.filePath && n.detail !== n.name);
+    return hasSub ? 92 : 70;
+  }
+  const hasText = Boolean(n.stepTitle);
+  const hasFile = Boolean(n.activeFile && !(n.nodeType === 'step' && n.isExpanded));
+  if (n.nodeType === 'step') {
+    return 64 + (hasText ? 44 : 0) + (hasFile ? 40 : 0);
+  }
+  const hasBody = hasText || hasFile;
+  const headH = n.isRootCenter ? 68 : 56;
+  return headH + (hasBody ? 24 : 0) + (hasText ? 38 : 0) + (hasFile ? 36 : 0) + (hasText && hasFile ? 8 : 0);
 }
 
 function buildAgentGraph(wf) {
@@ -1912,22 +1999,6 @@ function buildAgentGraph(wf) {
   leftKids.sort((a, b) => minStepOrder(a.id) - minStepOrder(b.id));
   rightKids.sort((a, b) => minStepOrder(a.id) - minStepOrder(b.id));
 
-  function estHeight(n) {
-    if (n.nodeType === 'action-more') return 64;
-    if (n.nodeType === 'action') {
-      const hasSub = Boolean(n.detail && n.detail !== n.filePath && n.detail !== n.name);
-      return hasSub ? 92 : 70;
-    }
-    const hasText = Boolean(n.stepTitle);
-    const hasFile = Boolean(n.activeFile && !(n.nodeType === 'step' && n.isExpanded));
-    if (n.nodeType === 'step') {
-      return 64 + (hasText ? 44 : 0) + (hasFile ? 40 : 0);
-    }
-    const hasBody = hasText || hasFile;
-    const headH = n.isRootCenter ? 68 : 56;
-    return headH + (hasBody ? 24 : 0) + (hasText ? 38 : 0) + (hasFile ? 36 : 0) + (hasText && hasFile ? 8 : 0);
-  }
-
   const subtreeHCache = new Map();
   const visitedHeight = new Set();
   function measureSubtree(id) {
@@ -2059,22 +2130,87 @@ function updateFollowBtn() {
   followBtnEl.setAttribute('aria-pressed', active ? 'true' : 'false');
 }
 
-function applyTransform(animate = false) {
-  if (cameraAnimTimer) {
-    clearTimeout(cameraAnimTimer);
-    cameraAnimTimer = null;
+const NODE_POS_OMEGA = 20;
+const NODE_SCALE_OMEGA = 22;
+const ACTION_POS_OMEGA = 30;
+const ACTION_SCALE_OMEGA = 32;
+const CAM_PAN_OMEGA = 20;
+const CAM_ZOOM_OMEGA = 23;
+
+function stepSpringScalar(state, target, omega, dt, posEps = 0.05, velEps = 0.5) {
+  const diff = state.v - target;
+  const exp = Math.exp(-omega * dt);
+  const nextDiff = (diff + (state.vel + omega * diff) * dt) * exp;
+  const nextVel = (state.vel - omega * (state.vel + omega * diff) * dt) * exp;
+  state.v = target + nextDiff;
+  state.vel = nextVel;
+  if (Math.abs(nextDiff) <= posEps && Math.abs(nextVel) <= velEps) {
+    state.v = target;
+    state.vel = 0;
+    return false;
   }
-  if (animate) {
-    stage.classList.add('camera-animating');
-    cameraAnimTimer = setTimeout(() => {
-      stage.classList.remove('camera-animating');
-      cameraAnimTimer = null;
-    }, 450);
-  } else {
-    stage.classList.remove('camera-animating');
+  return true;
+}
+
+function stopMotionLoop() {
+  if (motionRafId !== null) {
+    cancelAnimationFrame(motionRafId);
+    motionRafId = null;
   }
-  stage.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+  lastMotionTs = 0;
+}
+
+function cancelCameraTween() {
+  cameraSpring.active = false;
+  cameraSpring.panX.v = panX;
+  cameraSpring.panY.v = panY;
+  cameraSpring.zoom.v = zoom;
+  cameraSpring.panX.vel = 0;
+  cameraSpring.panY.vel = 0;
+  cameraSpring.zoom.vel = 0;
+  cameraSpring.tx = panX;
+  cameraSpring.ty = panY;
+  cameraSpring.tz = zoom;
+}
+
+function commitStageTransform() {
+  const px = cameraSpring.active ? panX.toFixed(1) : Math.round(panX);
+  const py = cameraSpring.active ? panY.toFixed(1) : Math.round(panY);
+  stage.style.transform = `translate(${px}px, ${py}px) scale(${Number(zoom.toFixed(4))})`;
   document.getElementById('zoom-lbl').textContent = `${Math.round(zoom * 100)}%`;
+}
+
+function applyTransform(animate = false) {
+  if (!animate) {
+    cancelCameraTween();
+  }
+  commitStageTransform();
+}
+
+function animateCameraTo(targetPanX, targetPanY, targetZoom, durationMs = 280) {
+  const clampedZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +targetZoom.toFixed(3)));
+  const sameTarget = Math.abs(targetPanX - panX) < 0.35
+    && Math.abs(targetPanY - panY) < 0.35
+    && Math.abs(clampedZoom - zoom) < 0.0005;
+  if (prefersReducedMotion() || durationMs <= 0 || sameTarget) {
+    panX = targetPanX;
+    panY = targetPanY;
+    zoom = clampedZoom;
+    cancelCameraTween();
+    commitStageTransform();
+    return;
+  }
+
+  if (!cameraSpring.active) {
+    cameraSpring.panX.v = panX;
+    cameraSpring.panY.v = panY;
+    cameraSpring.zoom.v = zoom;
+  }
+  cameraSpring.tx = targetPanX;
+  cameraSpring.ty = targetPanY;
+  cameraSpring.tz = clampedZoom;
+  cameraSpring.active = true;
+  ensureMotionLoop();
 }
 
 function findActiveFocusNode(nodes) {
@@ -2088,17 +2224,17 @@ function findActiveFocusNode(nodes) {
 
 function focusNode(node, targetZoom = null, animate = true) {
   if (!node) return;
-  if (targetZoom !== null) {
-    zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +targetZoom.toFixed(3)));
-  }
+  const nextZoom = targetZoom !== null
+    ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +targetZoom.toFixed(3)))
+    : (cameraSpring.active ? cameraSpring.tz : zoom);
   const cw = canvasArea.clientWidth;
   const ch = canvasArea.clientHeight;
   const el = nodeEls.get(node.id);
-  const w = el && el.offsetWidth ? el.offsetWidth : (node.nodeW || NODE_W);
-  const h = el && el.offsetHeight ? el.offsetHeight : (node.nodeType === 'action' || node.nodeType === 'action-more' ? ACTION_H_EST : NODE_H_EST);
-  panX = cw / 2 - (node.x + w / 2) * zoom;
-  panY = (ch - 24) / 2 - (node.y + h / 2) * zoom;
-  applyTransform(animate);
+  const w = node.nodeW || (el && el.offsetWidth ? el.offsetWidth : NODE_W);
+  const h = estHeight(node);
+  const nextPanX = cw / 2 - (node.x + w / 2) * nextZoom;
+  const nextPanY = (ch - 24) / 2 - (node.y + h / 2) * nextZoom;
+  animateCameraTo(nextPanX, nextPanY, nextZoom, animate ? 300 : 0);
 }
 
 function pauseFollowTemporarily() {
@@ -2143,24 +2279,35 @@ function toggleFollow() {
   updateFollowBtn();
 }
 
-function zoomAt(nextZoom, clientX, clientY) {
-  const prev = zoom;
+function zoomAt(nextZoom, clientX, clientY, animate = false) {
+  const useSpring = animate && !prefersReducedMotion();
+  const baseZoom = useSpring && cameraSpring.active ? cameraSpring.tz : zoom;
+  const basePanX = useSpring && cameraSpring.active ? cameraSpring.tx : panX;
+  const basePanY = useSpring && cameraSpring.active ? cameraSpring.ty : panY;
   const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +nextZoom.toFixed(3)));
-  if (clamped === prev) return;
+  if (clamped === baseZoom && !useSpring) return;
   const rect = canvasArea.getBoundingClientRect();
   const anchorX = clientX - rect.left;
   const anchorY = clientY - rect.top;
-  const ratio = clamped / prev;
-  panX = anchorX - (anchorX - panX) * ratio;
-  panY = anchorY - (anchorY - panY) * ratio;
-  zoom = clamped;
-  applyTransform(false);
+  const ratio = clamped / baseZoom;
+  const nextPanX = anchorX - (anchorX - basePanX) * ratio;
+  const nextPanY = anchorY - (anchorY - basePanY) * ratio;
+  if (useSpring) {
+    animateCameraTo(nextPanX, nextPanY, clamped, 220);
+  } else {
+    panX = nextPanX;
+    panY = nextPanY;
+    zoom = clamped;
+    cancelCameraTween();
+    commitStageTransform();
+  }
 }
 
 function setZoom(delta) {
   pauseFollowTemporarily();
   const rect = canvasArea.getBoundingClientRect();
-  zoomAt(zoom + delta, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  const baseZoom = cameraSpring.active ? cameraSpring.tz : zoom;
+  zoomAt(baseZoom + delta, rect.left + rect.width / 2, rect.top + rect.height / 2, true);
 }
 
 function computeFitScale() {
@@ -2177,15 +2324,15 @@ function computeFitScale() {
   };
 }
 
-function fitView(userInitiated = false) {
+function fitView(userInitiated = false, animate = Boolean(userInitiated)) {
   if (userInitiated) {
     pauseFollowTemporarily();
   }
   const { cw, ch, stageW, stageH, scale } = computeFitScale();
-  zoom = Math.max(MIN_ZOOM, +scale.toFixed(2));
-  panX = (cw - stageW * zoom) / 2;
-  panY = (ch - stageH * zoom - 24) / 2;
-  applyTransform(Boolean(userInitiated));
+  const nextZoom = Math.max(MIN_ZOOM, +scale.toFixed(2));
+  const nextPanX = (cw - stageW * nextZoom) / 2;
+  const nextPanY = (ch - stageH * nextZoom - 24) / 2;
+  animateCameraTo(nextPanX, nextPanY, nextZoom, animate ? 280 : 0);
 }
 
 const STORAGE_KEY_LEFT_PANEL = 'agentTracker.leftPanelOpen';
@@ -2223,6 +2370,27 @@ function updatePanelButtonState(btn, open, openLabel, closeLabel, shortcutHint) 
   btn.setAttribute('aria-expanded', open ? 'true' : 'false');
   btn.setAttribute('aria-label', label);
   btn.title = `${label} (${shortcutHint})`;
+}
+
+function recenterCameraTarget(animate = true) {
+  const wf = getSelectedWorkflow();
+  if (wf && followMode && !followManuallyDisabled) {
+    const activeNode = findActiveFocusNode(lastRenderedNodes);
+    if (activeNode) {
+      focusNode(activeNode, null, animate);
+      return;
+    }
+  }
+  fitView(false, animate);
+}
+
+if (typeof ResizeObserver === 'function') {
+  const panelResizeObserver = new ResizeObserver(() => {
+    if (performance.now() < panelRecenteringUntil && !isNarrowViewport()) {
+      recenterCameraTarget(!prefersReducedMotion());
+    }
+  });
+  panelResizeObserver.observe(canvasArea);
 }
 
 function applyPanelStates({ recenter = false } = {}) {
@@ -2267,20 +2435,16 @@ function applyPanelStates({ recenter = false } = {}) {
       clearTimeout(panelLayoutTimer);
       panelLayoutTimer = null;
     }
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const delay = reducedMotion ? 0 : 300;
-    panelLayoutTimer = setTimeout(() => {
-      panelLayoutTimer = null;
-      const wf = getSelectedWorkflow();
-      if (wf && followMode && !followManuallyDisabled) {
-        const activeNode = findActiveFocusNode(lastRenderedNodes);
-        if (activeNode) {
-          focusNode(activeNode, null, false);
-          return;
-        }
-      }
-      fitView(false);
-    }, delay);
+    const reducedMotion = prefersReducedMotion();
+    panelRecenteringUntil = reducedMotion ? 0 : performance.now() + 340;
+    recenterCameraTarget(!reducedMotion);
+    if (!reducedMotion) {
+      panelLayoutTimer = setTimeout(() => {
+        panelLayoutTimer = null;
+        panelRecenteringUntil = 0;
+        recenterCameraTarget(true);
+      }, 300);
+    }
   }
 }
 
@@ -2384,6 +2548,7 @@ applyPanelStates({ recenter: false });
 let dragging = false, startX = 0, startY = 0, origX = 0, origY = 0;
 canvasArea.addEventListener('mousedown', (e) => {
   if (e.target.closest('.node-card')) return;
+  cancelCameraTween();
   pauseFollowTemporarily();
   dragging = true;
   canvasArea.classList.add('panning');
@@ -2426,7 +2591,8 @@ canvasArea.addEventListener('wheel', (e) => {
 
   const clampedDy = Math.max(-180, Math.min(180, dy));
   const factor = Math.exp(-clampedDy * 0.0005);
-  zoomAt(zoom * factor, e.clientX, e.clientY);
+  const baseZoom = cameraSpring.active ? cameraSpring.tz : zoom;
+  zoomAt(baseZoom * factor, e.clientX, e.clientY, true);
 }, { passive: false });
 
 const convOpenState = new Map();
@@ -2485,7 +2651,7 @@ function renderSidebar(workflows, activeId) {
     headerBtn.innerHTML = `
       <svg class="conv-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 4 10 8 6 12"></polyline></svg>
       <span class="wf-dot" style="background: ${statusColor(groupStatus)}"></span>
-      <span class="conv-title" title="${escapeHtml(grp.title)}">${escapeHtml(grp.title)}</span>
+      <span class="conv-title">${escapeHtml(grp.title)}</span>
       <span class="conv-count">${grp.workflows.length}</span>
     `;
     headerBtn.onclick = () => {
@@ -2504,7 +2670,6 @@ function renderSidebar(workflows, activeId) {
       btn.className = `wf-card${wf.id === activeId ? ' active' : ''}`;
       const wfSummaryText = `${wf.task_title} — ${wf.completed_steps}/${wf.total_steps} bước (${statusLabel(wf.status)})`;
       btn.setAttribute('aria-label', wfSummaryText);
-      btn.title = wfSummaryText;
       btn.onclick = () => {
         selectedWorkflowId = wf.id;
         userPinnedWorkflow = wf.id !== currentSnapshot.active_workflow_id;
@@ -2556,14 +2721,259 @@ function updateTopbarMeta(wf, agentCount) {
 
 let lastMountedWorkflowId = null;
 
+function stopEdgeSync() {
+  if (edgeSyncRafId !== null) {
+    cancelAnimationFrame(edgeSyncRafId);
+    edgeSyncRafId = null;
+  }
+  edgeSyncDeadline = 0;
+}
+
+function triggerStageCrossFade() {
+  if (prefersReducedMotion()) return;
+  if (stageSwitchTimer) {
+    clearTimeout(stageSwitchTimer);
+    stageSwitchTimer = null;
+  }
+  stage.classList.remove('stage-switching');
+  void stage.offsetWidth;
+  stage.classList.add('stage-switching');
+  stageSwitchTimer = setTimeout(() => {
+    stage.classList.remove('stage-switching');
+    stageSwitchTimer = null;
+  }, 240);
+}
+
+function triggerInspectorMicroFade(bodyEl, selectionKey) {
+  if (selectionKey === lastInspectorSelectionKey) return;
+  lastInspectorSelectionKey = selectionKey;
+  if (prefersReducedMotion() || !bodyEl) return;
+  bodyEl.classList.remove('insp-switching');
+  void bodyEl.offsetWidth;
+  bodyEl.classList.add('insp-switching');
+}
+
+function getSpawnOriginCoords(a, pBox) {
+  const childW = a.nodeW || NODE_W;
+  const childH = estHeight(a);
+  if (a.nodeType === 'action' || a.nodeType === 'action-more') {
+    return {
+      x: a.side === 'left'
+        ? Math.round(pBox.x - childW - 20)
+        : Math.round(pBox.x + pBox.w + 20),
+      y: Math.round(pBox.y + (pBox.h - childH) / 2),
+    };
+  }
+  return {
+    x: a.side === 'left'
+      ? Math.round(pBox.x - childW * 0.45)
+      : Math.round(pBox.x + pBox.w - childW * 0.55),
+    y: Math.round(pBox.y + (pBox.h - childH) / 2),
+  };
+}
+
+function computeEdgeBezierPoints(pBox, aBox, side, portOutset) {
+  const y1 = pBox.y + pBox.h / 2;
+  const y2 = aBox.y + aBox.h / 2;
+  if (side === 'left') {
+    const x1 = pBox.x - portOutset;
+    const x2 = aBox.x + aBox.w;
+    const span = Math.max(0, x1 - x2);
+    const dx = span * 0.5;
+    const cx1 = x1 - dx;
+    const cx2 = x2 + dx;
+    return {
+      x1, y1, cx1, cy1: y1, cx2, cy2: y2, x2, y2,
+      d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cx1.toFixed(1)} ${y1.toFixed(1)}, ${cx2.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+    };
+  }
+  const x1 = pBox.x + pBox.w + portOutset;
+  const x2 = aBox.x;
+  const span = Math.max(0, x2 - x1);
+  const dx = span * 0.5;
+  const cx1 = x1 + dx;
+  const cx2 = x2 - dx;
+  return {
+    x1, y1, cx1, cy1: y1, cx2, cy2: y2, x2, y2,
+    d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cx1.toFixed(1)} ${y1.toFixed(1)}, ${cx2.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+  };
+}
+
+function evalCubicBezier(pts, t) {
+  const u = 1 - t;
+  const uu = u * u;
+  const tt = t * t;
+  return {
+    x: uu * u * pts.x1 + 3 * uu * t * pts.cx1 + 3 * u * tt * pts.cx2 + tt * t * pts.x2,
+    y: uu * u * pts.y1 + 3 * uu * t * pts.cy1 + 3 * u * tt * pts.cy2 + tt * t * pts.y2,
+  };
+}
+
+function applyNodeSpringVisual(sp) {
+  const dx = sp.x.v - sp.tx;
+  const dy = sp.y.v - sp.ty;
+  const isMoving = sp.exiting || Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05 || Math.abs(sp.s.v - sp.ts) > 0.001;
+  if (isMoving) {
+    sp.el.classList.add('spring-active');
+    sp.el.style.transform = `translate(${dx.toFixed(2)}px, ${dy.toFixed(2)}px) scale(${sp.s.v.toFixed(4)})`;
+  } else {
+    sp.el.classList.remove('spring-active');
+    if (sp.el.style.transform) sp.el.style.transform = '';
+  }
+  if (sp.exiting || Math.abs(sp.o.v - sp.to) > 0.004 || sp.o.v < 0.999) {
+    sp.el.style.opacity = sp.o.v.toFixed(3);
+  } else {
+    sp.el.style.opacity = '';
+  }
+}
+
+function syncEdgesFromSprings(nowMs) {
+  if (activeHubSpotEl && activeHubRootId && nodeSprings.has(activeHubRootId)) {
+    const rSp = nodeSprings.get(activeHubRootId);
+    activeHubSpotEl.setAttribute('cx', (rSp.x.v + rSp.w / 2).toFixed(1));
+    activeHubSpotEl.setAttribute('cy', (rSp.y.v + rSp.h / 2).toFixed(1));
+  }
+  const particleT = (nowMs % 1600) / 1600;
+  activeEdgeSpecs.forEach((spec) => {
+    const pSp = nodeSprings.get(spec.parentId);
+    const aSp = nodeSprings.get(spec.childId);
+    if (!pSp || !aSp) return;
+    const pts = computeEdgeBezierPoints(
+      { x: pSp.x.v, y: pSp.y.v, w: pSp.w, h: pSp.h },
+      { x: aSp.x.v, y: aSp.y.v, w: aSp.w, h: aSp.h },
+      spec.side,
+      spec.portOutset
+    );
+    const edgeFade = aSp.exiting || aSp.o.v < 0.999 ? Math.max(0, Math.min(1, aSp.o.v)).toFixed(3) : '';
+    if (spec.haloEl) {
+      spec.haloEl.setAttribute('d', pts.d);
+      spec.haloEl.style.opacity = edgeFade;
+    }
+    spec.lineEl.setAttribute('d', pts.d);
+    spec.lineEl.style.opacity = edgeFade;
+    if (spec.dotEl) {
+      const pt = evalCubicBezier(pts, particleT);
+      spec.dotEl.setAttribute('cx', pt.x.toFixed(1));
+      spec.dotEl.setAttribute('cy', pt.y.toFixed(1));
+      spec.dotEl.style.opacity = edgeFade;
+    }
+  });
+}
+
+function stepUnifiedMotion(now) {
+  const dt = lastMotionTs ? Math.min(0.032, Math.max(0.001, (now - lastMotionTs) / 1000)) : (1 / 60);
+  lastMotionTs = now;
+
+  let keepRunning = false;
+
+  if (cameraSpring.active) {
+    const mx = stepSpringScalar(cameraSpring.panX, cameraSpring.tx, CAM_PAN_OMEGA, dt, 0.08, 0.6);
+    const my = stepSpringScalar(cameraSpring.panY, cameraSpring.ty, CAM_PAN_OMEGA, dt, 0.08, 0.6);
+    const mz = stepSpringScalar(cameraSpring.zoom, cameraSpring.tz, CAM_ZOOM_OMEGA, dt, 0.0004, 0.004);
+    panX = cameraSpring.panX.v;
+    panY = cameraSpring.panY.v;
+    zoom = cameraSpring.zoom.v;
+    if (mx || my || mz) {
+      keepRunning = true;
+    } else {
+      cameraSpring.active = false;
+    }
+    commitStageTransform();
+  }
+
+  let anyNodeChanged = false;
+  const expiredExitingIds = [];
+  nodeSprings.forEach((sp, id) => {
+    if (sp.slotDeadline > now) {
+      const liveH = sp.el.offsetHeight;
+      if (liveH > 0 && liveH !== sp.h) {
+        sp.h = liveH;
+        anyNodeChanged = true;
+      }
+      keepRunning = true;
+    }
+    const isActNode = sp.meta && (sp.meta.nodeType === 'action' || sp.meta.nodeType === 'action-more');
+    const posOmega = isActNode ? ACTION_POS_OMEGA : NODE_POS_OMEGA;
+    const scaleOmega = isActNode ? ACTION_SCALE_OMEGA : NODE_SCALE_OMEGA;
+    const mx = stepSpringScalar(sp.x, sp.tx, posOmega, dt, 0.08, 0.8);
+    const my = stepSpringScalar(sp.y, sp.ty, posOmega, dt, 0.08, 0.8);
+    const ms = stepSpringScalar(sp.s, sp.ts, scaleOmega, dt, 0.002, 0.02);
+    const mo = stepSpringScalar(sp.o, sp.to, scaleOmega, dt, sp.exiting ? 0.02 : 0.004, sp.exiting ? 0.12 : 0.03);
+    if (mx || my || ms || mo) {
+      anyNodeChanged = true;
+      keepRunning = true;
+    } else if (sp.exiting) {
+      expiredExitingIds.push(id);
+    }
+    applyNodeSpringVisual(sp);
+  });
+
+  if (expiredExitingIds.length) {
+    const expiredSet = new Set(expiredExitingIds);
+    expiredExitingIds.forEach((id) => {
+      const sp = nodeSprings.get(id);
+      if (sp) sp.el.remove();
+      nodeSprings.delete(id);
+    });
+    activeEdgeSpecs = activeEdgeSpecs.filter((spec) => {
+      if (!expiredSet.has(spec.childId)) return true;
+      if (spec.haloEl) spec.haloEl.remove();
+      spec.lineEl.remove();
+      if (spec.dotEl) spec.dotEl.remove();
+      return false;
+    });
+    anyNodeChanged = true;
+  }
+
+  let hasRunningDots = false;
+  if (!prefersReducedMotion()) {
+    for (let i = 0; i < activeEdgeSpecs.length; i += 1) {
+      if (activeEdgeSpecs[i].dotEl) {
+        hasRunningDots = true;
+        break;
+      }
+    }
+  }
+
+  if (anyNodeChanged || hasRunningDots) {
+    syncEdgesFromSprings(now);
+  }
+  if (hasRunningDots) {
+    keepRunning = true;
+  }
+
+  if (keepRunning) {
+    motionRafId = requestAnimationFrame(stepUnifiedMotion);
+  } else {
+    motionRafId = null;
+    lastMotionTs = 0;
+  }
+}
+
+function ensureMotionLoop() {
+  if (motionRafId !== null) return;
+  lastMotionTs = performance.now();
+  motionRafId = requestAnimationFrame(stepUnifiedMotion);
+}
+
 function mountGraph(nodes, wfId = null) {
   const isWorkflowSwitch = wfId !== lastMountedWorkflowId;
+  const reducedMotion = prefersReducedMotion();
   if (!nodes.length || isWorkflowSwitch) {
+    stopMotionLoop();
+    nodeSprings.forEach((sp) => sp.el.remove());
+    nodeSprings.clear();
     nodeEls.clear();
     stage.querySelectorAll('.node-card').forEach(el => el.remove());
     lastMountedWorkflowId = nodes.length ? wfId : null;
+    if (nodes.length && isWorkflowSwitch) {
+      triggerStageCrossFade();
+    }
   }
   edgesSvg.querySelectorAll(':scope > path, :scope > circle').forEach(el => el.remove());
+  activeEdgeSpecs = [];
+  activeHubSpotEl = null;
+  activeHubRootId = null;
 
   if (!nodes.length) {
     emptyCanvasEl.style.display = 'grid';
@@ -2578,22 +2988,60 @@ function mountGraph(nodes, wfId = null) {
   }
 
   const nextIds = new Set(nodes.map(n => n.id));
+  const map = Object.fromEntries(nodes.map(n => [n.id, n]));
+  const isIncrementalUpdate = nodeEls.size > 0 && !isWorkflowSwitch;
+  const nowMs = performance.now();
+  let needsSpringTick = false;
+
   Array.from(nodeEls.entries()).forEach(([id, el]) => {
-    if (!nextIds.has(id)) {
+    if (nextIds.has(id)) return;
+    const sp = nodeSprings.get(id);
+    if (isIncrementalUpdate && !reducedMotion && sp) {
+      nodeEls.delete(id);
+      sp.exiting = true;
+      el.classList.remove('selected', 'node-entering');
+      el.classList.add('node-exiting');
+      el.setAttribute('aria-selected', 'false');
+      const isActExit = sp.meta && (sp.meta.nodeType === 'action' || sp.meta.nodeType === 'action-more');
+      sp.ts = isActExit ? 0.94 : 0.88;
+      sp.to = 0;
+
+      if (sp.meta && sp.meta.parent && (nodeSprings.has(sp.meta.parent) || map[sp.meta.parent])) {
+        const targetP = map[sp.meta.parent];
+        const pSp = nodeSprings.get(sp.meta.parent);
+        const pBox = targetP
+          ? { x: targetP.x, y: targetP.y, w: targetP.nodeW || (pSp ? pSp.w : STEP_W), h: estHeight(targetP) }
+          : { x: pSp.x.v, y: pSp.y.v, w: pSp.w, h: pSp.h };
+        const origin = getSpawnOriginCoords(
+          { nodeType: sp.meta.nodeType, nodeW: sp.w, side: sp.meta.side, detail: '', filePath: '', name: '' },
+          pBox
+        );
+        sp.tx = origin.x;
+        sp.ty = origin.y;
+        el.style.left = origin.x + 'px';
+        el.style.top = origin.y + 'px';
+      }
+      needsSpringTick = true;
+    } else {
       el.remove();
       nodeEls.delete(id);
+      nodeSprings.delete(id);
     }
   });
 
-  const isIncrementalUpdate = nodeEls.size > 0;
-
-  // 1. Mount or reconcile HTML node cards so position/status transitions stay smooth
+  // 1. Mount or reconcile HTML node cards and bind GPU spring targets
   nodes.forEach((a) => {
     const isStep = a.nodeType === 'step';
     const isAction = a.nodeType === 'action';
     const isActionMore = a.nodeType === 'action-more';
-    const isExisting = nodeEls.has(a.id);
-    const card = isExisting ? nodeEls.get(a.id) : document.createElement('div');
+
+    const existingSp = nodeSprings.get(a.id);
+    const isExisting = Boolean(existingSp);
+    const card = isExisting ? existingSp.el : document.createElement('div');
+    if (existingSp && existingSp.exiting) {
+      existingSp.exiting = false;
+      needsSpringTick = true;
+    }
 
     const wingCls = a.side === 'left' ? ' wing-left' : ' wing-right';
     const typeClass = isStep
@@ -2603,10 +3051,12 @@ function mountGraph(nodes, wfId = null) {
         : isActionMore
           ? ' node-action-card node-action-more'
           : (a.isRootCenter ? ' node-agent-pod node-root-card' : ' node-agent-pod node-subagent-card');
-    const keepEntering = card.classList.contains('node-entering') ? ' node-entering' : '';
-    card.className = `node-card${typeClass} status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}${keepEntering}`;
+    card.className = `node-card${typeClass} status-${a.status}${a.id === selectedAgentId ? ' selected' : ''}`;
     card.style.left = a.x + 'px';
     card.style.top = a.y + 'px';
+    card.style.transformOrigin = (isAction || isActionMore)
+      ? (a.side === 'left' ? 'right center' : 'left center')
+      : '';
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
     card.setAttribute('aria-selected', a.id === selectedAgentId ? 'true' : 'false');
@@ -2635,10 +3085,14 @@ function mountGraph(nodes, wfId = null) {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
     };
 
-    let nextHtml = '';
+    const toggleLabel = a.isExpanded
+      ? `Thu gọn ${a.actionCount} hoạt động`
+      : `Mở rộng ${a.actionCount} hoạt động`;
+
+    let baseHtml = '';
     if (isActionMore) {
-      nextHtml = `
-        <div class="node-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
+      baseHtml = `
+        <div class="node-name">${escapeHtml(a.name)}</div>
         <div class="node-step">${escapeHtml(a.detail)}</div>
       `;
     } else if (isAction) {
@@ -2647,47 +3101,46 @@ function mountGraph(nodes, wfId = null) {
       const detailMarkup = subDetail
         ? `<div class="node-step" title="${escapeHtml(subDetail)}">${escapeHtml(subDetail)}</div>`
         : '';
-      nextHtml = `
+      baseHtml = `
         <div class="node-title-row">
           <span class="act-badge act-${escapeHtml(a.actionType)}">${escapeHtml(a.actionType)}</span>
           ${countBadge}
         </div>
-        <div class="node-name mono" title="${escapeHtml(a.filePath)}">${escapeHtml(a.name)}</div>
+        <div class="node-name mono">${escapeHtml(a.name)}</div>
         ${detailMarkup}
       `;
     } else {
       const actionClass = a.activeAction ? `act-${a.activeAction}` : 'act-idle';
       const actionText = (a.activeAction ? a.activeAction : 'READ').toUpperCase();
-      const showFileRow = Boolean(a.activeFile && !(isStep && a.isExpanded));
-      const toggleLabel = a.isExpanded
-        ? `Thu gọn ${a.actionCount} hoạt động`
-        : `Mở rộng ${a.actionCount} hoạt động`;
       const chevronPath = a.side === 'left' ? 'M7.5 2.5L4 6L7.5 9.5' : 'M4.5 2.5L8 6L4.5 9.5';
       const toggleBtnMarkup = (isStep && a.actionCount > 0)
-        ? `<button type="button" class="step-toggle-btn${a.isExpanded ? ' expanded' : ''}" aria-expanded="${a.isExpanded ? 'true' : 'false'}" aria-label="${toggleLabel}" title="${toggleLabel}"><svg class="step-toggle-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${chevronPath}"/></svg></button>`
+        ? `<button type="button" class="step-toggle-btn" aria-expanded="false" aria-label=""><svg class="step-toggle-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${chevronPath}"/></svg></button>`
         : '';
       const stepLineMarkup = a.stepTitle
         ? `<div class="node-step" title="${escapeHtml(a.stepTitle)}">${escapeHtml(a.stepTitle)}</div>`
         : '';
-      const fileRowMarkup = showFileRow
+      const fileInnerMarkup = a.activeFile
         ? `
         <div class="node-file" title="${escapeHtml(a.activeFile)}">
           <span class="act-badge ${actionClass}">${escapeHtml(actionText)}</span>
           <span class="file-name mono">${escapeHtml(basename(a.activeFile))}</span>
         </div>`
         : '';
+      const fileRowMarkup = isStep
+        ? (fileInnerMarkup ? `<div class="step-file-slot">${fileInnerMarkup}</div>` : '')
+        : fileInnerMarkup;
 
       const displayLabel = a.displayName || a.name;
       if (isStep) {
         const stepDur = formatDuration(computeLiveDuration(a.stepData));
         const durPrefix = stepDur && stepDur !== '—' ? `${stepDur} · ` : '';
         const statusStr = statusLabel(a.status);
-        nextHtml = `
+        baseHtml = `
         <div class="step-head">
           <div class="step-num-box mono">${escapeHtml(String(a.stepData.id).padStart(2, '0'))}</div>
           <div class="node-title-wrap">
             <div class="node-title-row">
-              <div class="node-name" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</div>
+              <div class="node-name">${escapeHtml(displayLabel)}</div>
             </div>
             <div class="step-meta-row mono"><span data-live-card-dur="${escapeHtml(a.stepData.id)}">${escapeHtml(durPrefix)}</span><span>${escapeHtml(statusStr)}</span></div>
           </div>
@@ -2698,12 +3151,12 @@ function mountGraph(nodes, wfId = null) {
       `;
       } else {
         const hasBody = Boolean(stepLineMarkup || fileRowMarkup);
-        nextHtml = `
+        baseHtml = `
         <div class="pod-header">
           <div class="pod-icon">${ICONS[a.icon] || ICONS.layers}</div>
           <div class="node-title-wrap">
             <div class="node-title-row">
-              <div class="node-name" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</div>
+              <div class="node-name">${escapeHtml(displayLabel)}</div>
             </div>
             <div class="sub-tag">${escapeHtml(a.role)}</div>
           </div>
@@ -2713,77 +3166,162 @@ function mountGraph(nodes, wfId = null) {
       }
     }
 
-    if (card.dataset.renderHtml !== nextHtml) {
-      card.innerHTML = nextHtml;
-      card.dataset.renderHtml = nextHtml;
-      if (isStep && a.actionCount > 0) {
-        const tBtn = card.querySelector('.step-toggle-btn');
-        if (tBtn) {
-          tBtn.onclick = (ev) => {
+    if (card.dataset.renderHtml !== baseHtml) {
+      card.innerHTML = baseHtml;
+      card.dataset.renderHtml = baseHtml;
+    }
+
+    let slotJustToggled = false;
+    if (isStep) {
+      const slotEl = card.querySelector('.step-file-slot');
+      if (slotEl) {
+        const prevCollapsed = slotEl.classList.contains('collapsed');
+        const nextCollapsed = Boolean(a.isExpanded);
+        if (isExisting && prevCollapsed !== nextCollapsed) slotJustToggled = true;
+        slotEl.classList.toggle('collapsed', nextCollapsed);
+      }
+      const tBtn = card.querySelector('.step-toggle-btn');
+      if (tBtn) {
+        tBtn.classList.toggle('expanded', Boolean(a.isExpanded));
+        tBtn.setAttribute('aria-expanded', a.isExpanded ? 'true' : 'false');
+        tBtn.setAttribute('aria-label', toggleLabel);
+        tBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          stepExpandState.set(a.expandKey, !a.isExpanded);
+          lastMountedGraphSignature = null;
+          renderAll();
+        };
+        tBtn.ondblclick = (ev) => {
+          ev.stopPropagation();
+        };
+        tBtn.onkeydown = (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
             ev.stopPropagation();
             stepExpandState.set(a.expandKey, !a.isExpanded);
             lastMountedGraphSignature = null;
             renderAll();
-          };
-        }
+          }
+        };
       }
     }
 
     if (!isExisting) {
       stage.appendChild(card);
-      nodeEls.set(a.id, card);
-      if (isIncrementalUpdate) {
-        card.classList.add('node-entering');
-        const clearEnter = () => card.classList.remove('node-entering');
-        card.addEventListener('animationend', clearEnter, { once: true });
-        setTimeout(clearEnter, 360);
+    }
+    nodeEls.set(a.id, card);
+
+    const targetOpacity = (a.nodeType === 'agent' && a.status === 'pending') ? 0.74 : 1;
+    const nodeMeta = {
+      id: a.id,
+      parent: a.parent,
+      side: a.side,
+      nodeType: a.nodeType,
+      isRootCenter: Boolean(a.isRootCenter),
+      status: a.status,
+    };
+
+    if (existingSp) {
+      if (existingSp.tx !== a.x || existingSp.ty !== a.y || existingSp.ts !== 1 || existingSp.to !== targetOpacity) {
+        if (reducedMotion) {
+          existingSp.x.v = a.x; existingSp.x.vel = 0;
+          existingSp.y.v = a.y; existingSp.y.vel = 0;
+          existingSp.s.v = 1; existingSp.s.vel = 0;
+          existingSp.o.v = targetOpacity; existingSp.o.vel = 0;
+        } else {
+          needsSpringTick = true;
+        }
       }
+      existingSp.tx = a.x;
+      existingSp.ty = a.y;
+      existingSp.ts = 1;
+      existingSp.to = targetOpacity;
+      existingSp.meta = nodeMeta;
+      if (slotJustToggled && !reducedMotion) {
+        existingSp.slotDeadline = nowMs + 210;
+        needsSpringTick = true;
+      }
+    } else {
+      let startX = a.x;
+      let startY = a.y;
+      let startS = 1;
+      let startO = targetOpacity;
+      if (isIncrementalUpdate && !reducedMotion && a.parent && (nodeSprings.has(a.parent) || map[a.parent])) {
+        const pSp = nodeSprings.get(a.parent);
+        const pMeta = map[a.parent];
+        const pBox = pSp
+          ? { x: pSp.x.v, y: pSp.y.v, w: pSp.w, h: pSp.h }
+          : { x: pMeta.x, y: pMeta.y, w: pMeta.nodeW || NODE_W, h: estHeight(pMeta) };
+        const origin = getSpawnOriginCoords(a, pBox);
+        startX = origin.x;
+        startY = origin.y;
+        startS = (isAction || isActionMore) ? 0.94 : 0.88;
+        startO = 0;
+        needsSpringTick = true;
+      }
+      const sp = {
+        el: card,
+        x: { v: startX, vel: 0 },
+        y: { v: startY, vel: 0 },
+        s: { v: startS, vel: 0 },
+        o: { v: startO, vel: 0 },
+        tx: a.x,
+        ty: a.y,
+        ts: 1,
+        to: targetOpacity,
+        w: a.nodeW || NODE_W,
+        h: estHeight(a),
+        exiting: false,
+        slotDeadline: 0,
+        meta: nodeMeta,
+      };
+      nodeSprings.set(a.id, sp);
     }
   });
 
+  // Batch-read actual card box dimensions once after DOM mutations
+  nodeSprings.forEach((sp) => {
+    const w = sp.el.offsetWidth;
+    const h = sp.el.offsetHeight;
+    if (w > 0) sp.w = w;
+    if (h > 0) sp.h = h;
+    applyNodeSpringVisual(sp);
+  });
+
   // 2. Render hub spotlight behind root and draw bilateral Bezier curves (no arrowheads)
-  const map = Object.fromEntries(nodes.map(n => [n.id, n]));
   const rootNode = nodes.find(n => n.isRootCenter);
-  if (rootNode && nodeEls.has(rootNode.id)) {
-    const rEl = nodeEls.get(rootNode.id);
+  if (rootNode && nodeSprings.has(rootNode.id)) {
+    const rSp = nodeSprings.get(rootNode.id);
     const spot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    spot.setAttribute('cx', String(rootNode.x + rEl.offsetWidth / 2));
-    spot.setAttribute('cy', String(rootNode.y + rEl.offsetHeight / 2));
+    spot.setAttribute('cx', (rSp.x.v + rSp.w / 2).toFixed(1));
+    spot.setAttribute('cy', (rSp.y.v + rSp.h / 2).toFixed(1));
     spot.setAttribute('r', '220');
     spot.setAttribute('fill', 'url(#hub-glow)');
     edgesSvg.appendChild(spot);
+    activeHubSpotEl = spot;
+    activeHubRootId = rootNode.id;
   }
 
-  nodes.forEach((a) => {
-    if (!a.parent || !map[a.parent]) return;
-    const p = map[a.parent];
-    const pEl = nodeEls.get(p.id);
-    const aEl = nodeEls.get(a.id);
+  let hasRunningDots = false;
+  nodeSprings.forEach((sp, id) => {
+    const meta = sp.meta;
+    if (!meta || !meta.parent || !nodeSprings.has(meta.parent)) return;
+    const pSp = nodeSprings.get(meta.parent);
 
-    const pPort = pEl.querySelector('.step-toggle-btn');
+    const pPort = pSp.el.querySelector('.step-toggle-btn');
     const portOutset = pPort ? Math.round(pPort.offsetWidth / 2) : 0;
-    const y1 = p.y + pEl.offsetHeight / 2;
-    const y2 = a.y + aEl.offsetHeight / 2;
-    let x1;
-    let x2;
-    let d;
-    if (a.side === 'left') {
-      x1 = p.x - portOutset;
-      x2 = a.x + aEl.offsetWidth;
-      const dx = Math.max(48, Math.abs(x1 - x2) * 0.5);
-      d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 - dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 + dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-    } else {
-      x1 = p.x + pEl.offsetWidth + portOutset;
-      x2 = a.x;
-      const dx = Math.max(48, Math.abs(x2 - x1) * 0.5);
-      d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-    }
+    const pts = computeEdgeBezierPoints(
+      { x: pSp.x.v, y: pSp.y.v, w: pSp.w, h: pSp.h },
+      { x: sp.x.v, y: sp.y.v, w: sp.w, h: sp.h },
+      meta.side,
+      portOutset
+    );
 
-    const isSub = a.nodeType === 'agent' && !a.isRootCenter;
-    const isRunning = a.status === 'running';
-    const isDone = a.status === 'done';
-    const isError = a.status === 'error';
-    const isPending = a.status === 'pending';
+    const isSub = meta.nodeType === 'agent' && !meta.isRootCenter;
+    const isRunning = meta.status === 'running';
+    const isDone = meta.status === 'done';
+    const isError = meta.status === 'error';
+    const isPending = meta.status === 'pending';
     const color = isRunning
       ? '#f59e0b'
       : isError
@@ -2794,37 +3332,57 @@ function mountGraph(nodes, wfId = null) {
             ? '#3fb950'
             : '#52586b';
 
+    const initEdgeFade = sp.exiting || sp.o.v < 0.999 ? Math.max(0, Math.min(1, sp.o.v)).toFixed(3) : '';
+
+    let halo = null;
     if (isRunning || isSub || isDone || isError) {
-      const halo = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      halo.setAttribute('d', d);
+      halo = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      halo.setAttribute('d', pts.d);
       halo.setAttribute('class', 'edge-halo');
       halo.setAttribute('stroke', color);
       halo.setAttribute('stroke-width', isRunning ? '6' : (isSub ? '6.5' : '5.5'));
       halo.setAttribute('stroke-opacity', isPending ? '0.05' : (isRunning ? '0.13' : (isSub ? '0.10' : '0.08')));
+      if (initEdgeFade) halo.style.opacity = initEdgeFade;
       edgesSvg.appendChild(halo);
     }
 
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    line.setAttribute('d', d);
+    line.setAttribute('d', pts.d);
     line.setAttribute('class', isRunning ? 'edge-line running' : 'edge-line');
     line.setAttribute('stroke', color);
     line.setAttribute('stroke-width', isSub ? '2.2' : (isPending ? '1.5' : '2.0'));
     line.setAttribute('stroke-opacity', isPending ? '0.40' : (isRunning ? '0.88' : (isError ? '0.84' : (isDone ? '0.78' : '0.72'))));
+    if (initEdgeFade) line.style.opacity = initEdgeFade;
     edgesSvg.appendChild(line);
 
-    if (isRunning) {
-      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    let dot = null;
+    if (isRunning && !reducedMotion) {
+      dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
       dot.setAttribute('r', '3.5');
       dot.setAttribute('fill', color);
       dot.setAttribute('class', 'edge-particle');
-      const anim = document.createElementNS('http://www.w3.org/2000/svg', 'animateMotion');
-      anim.setAttribute('dur', '1.6s');
-      anim.setAttribute('repeatCount', 'indefinite');
-      anim.setAttribute('path', d);
-      dot.appendChild(anim);
+      const pt = evalCubicBezier(pts, (nowMs % 1600) / 1600);
+      dot.setAttribute('cx', pt.x.toFixed(1));
+      dot.setAttribute('cy', pt.y.toFixed(1));
+      if (initEdgeFade) dot.style.opacity = initEdgeFade;
       edgesSvg.appendChild(dot);
+      hasRunningDots = true;
     }
+
+    activeEdgeSpecs.push({
+      parentId: meta.parent,
+      childId: id,
+      side: meta.side,
+      portOutset,
+      haloEl: halo,
+      lineEl: line,
+      dotEl: dot,
+    });
   });
+
+  if (needsSpringTick || hasRunningDots) {
+    ensureMotionLoop();
+  }
 }
 
 function updateSelection() {
@@ -2858,11 +3416,13 @@ function renderInspector(nodes, wf) {
     inspStatusEl.textContent = 'Idle';
     inspStatusEl.style.background = 'var(--bg-cell)';
     inspStatusEl.style.color = 'var(--label-3)';
+    triggerInspectorMicroFade(bodyEl, 'empty');
     bodyEl.innerHTML = '<div class="grouped-empty">Chưa có dữ liệu agent.</div>';
     return;
   }
 
   const a = nodes.find(x => x.id === selectedAgentId) || nodes[0];
+  triggerInspectorMicroFade(bodyEl, `${wf.id}::${a.id}`);
   const defaultAgent = wf.default_agent || 'Main Agent';
   const isStep = a.nodeType === 'step';
   const isAction = a.nodeType === 'action';
