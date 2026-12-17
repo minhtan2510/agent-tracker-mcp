@@ -231,7 +231,16 @@
     border-radius: 999px;
     background: var(--bg-cell);
     color: var(--label-3);
+    font-variant-numeric: tabular-nums;
     flex-shrink: 0;
+  }
+  .conv-count.running {
+    background: rgba(245, 158, 11, 0.14);
+    color: #f59e0b;
+  }
+  .conv-count.error {
+    background: var(--red-tint);
+    color: var(--red);
   }
   .conv-items {
     display: none;
@@ -276,11 +285,6 @@
     outline-offset: 2px;
   }
 
-  .wf-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-  .wf-dot.running {
-    box-shadow: 0 0 0 3px rgba(255, 159, 10, 0.24);
-    animation: pulseDot 1.4s var(--ease-apple) infinite;
-  }
   .wf-title {
     flex: 1;
     min-width: 0;
@@ -293,11 +297,24 @@
   .wf-card.active .wf-title { font-weight: 600; }
   .wf-count-pill {
     font-size: 11.5px;
+    font-weight: 500;
     color: var(--label-2);
     font-variant-numeric: tabular-nums;
+    padding: 1px 6px;
+    border-radius: 6px;
     flex-shrink: 0;
   }
-  .wf-count-pill.error { color: var(--red); font-weight: 600; }
+  .wf-count-pill.running {
+    color: #f59e0b;
+    background: rgba(245, 158, 11, 0.12);
+    font-weight: 600;
+  }
+  .wf-count-pill.done { color: rgba(75, 216, 107, 0.86); }
+  .wf-count-pill.error {
+    color: var(--red);
+    background: rgba(239, 68, 68, 0.12);
+    font-weight: 600;
+  }
 
   /* Center Canvas */
   .main {
@@ -1319,7 +1336,8 @@
     border-bottom: 1px solid var(--separator);
   }
   .step-row:last-child { border-bottom: none; }
-  .step-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .step-row .step-num-box { width: 22px; height: 22px; font-size: 10.5px; }
+  .step-row.status-pending { opacity: 0.72; }
   .step-title { flex: 1; min-width: 0; }
   .step-detail-sub { font-size: 12px; color: var(--label-3); margin-top: 2px; }
 
@@ -1505,7 +1523,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .edge-particle { display: none; }
-    .edge-line.running, .pill-live::before, .wf-dot.running, .topbar-progress-fill.running { animation: none !important; }
+    .edge-line.running, .pill-live::before, .topbar-progress-fill.running { animation: none !important; }
     .node-card, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .port-layer, .topbar-progress-fill { transition: none !important; }
     .sidebar-inner::-webkit-scrollbar-thumb, .insp-body::-webkit-scrollbar-thumb { transition: none !important; }
   }
@@ -1745,13 +1763,6 @@ function basename(path) {
   if (!clean) return '';
   const parts = clean.split(/[\\/]/);
   return parts[parts.length - 1] || clean;
-}
-
-function statusColor(status) {
-  if (status === 'done') return 'var(--green)';
-  if (status === 'running') return 'var(--orange)';
-  if (status === 'error') return 'var(--red)';
-  return 'var(--label-3)';
 }
 
 function statusLabel(status) {
@@ -2999,7 +3010,7 @@ function renderSidebar(workflows, activeId) {
     const hasRunning = grp.workflows.some(w => w.status === 'running');
     const hasError = grp.workflows.some(w => w.status === 'error');
     const hasActive = grp.workflows.some(w => w.id === activeId);
-    const groupStatus = hasRunning ? 'running' : hasError ? 'error' : 'done';
+    const groupCountCls = hasRunning ? ' running' : hasError ? ' error' : '';
     const isOpen = convOpenState.has(grp.id)
       ? convOpenState.get(grp.id)
       : (groups.length === 1 || hasActive || hasRunning);
@@ -3013,9 +3024,8 @@ function renderSidebar(workflows, activeId) {
     headerBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     headerBtn.innerHTML = `
       <svg class="conv-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 4 10 8 6 12"></polyline></svg>
-      <span class="wf-dot" style="background: ${statusColor(groupStatus)}"></span>
       <span class="conv-title">${escapeHtml(grp.title)}</span>
-      <span class="conv-count">${grp.workflows.length}</span>
+      <span class="conv-count${groupCountCls}">${grp.workflows.length}</span>
     `;
     headerBtn.onclick = () => {
       const nextOpen = !groupEl.classList.contains('open');
@@ -3047,10 +3057,16 @@ function renderSidebar(workflows, activeId) {
       const countText = wf.status === 'error'
         ? `Lỗi · ${wf.completed_steps}/${wf.total_steps}`
         : `${wf.completed_steps}/${wf.total_steps}`;
+      const countStatusCls = wf.status === 'error'
+        ? ' error'
+        : wf.status === 'running'
+          ? ' running'
+          : wf.status === 'done'
+            ? ' done'
+            : '';
       btn.innerHTML = `
-        <span class="wf-dot${wf.status === 'running' ? ' running' : ''}" style="background: ${statusColor(wf.status)}"></span>
         <span class="wf-title">${escapeHtml(wf.task_title)}</span>
-        <span class="wf-count-pill${wf.status === 'error' ? ' error' : ''}">${countText}</span>
+        <span class="wf-count-pill${countStatusCls}">${countText}</span>
       `;
       itemsEl.appendChild(btn);
     });
@@ -3953,10 +3969,10 @@ function renderInspector(nodes, wf) {
         <div class="grouped-list">${
           a.steps.length
             ? a.steps.map(s => `
-                <div class="step-row clickable" onclick="selectNodeById('step-${escapeHtml(s.id)}')">
-                  <div class="step-dot" style="background:${statusColor(s.status)}"></div>
+                <div class="step-row clickable status-${escapeHtml(s.status)}" onclick="selectNodeById('step-${escapeHtml(s.id)}')">
+                  <div class="step-num-box mono">${escapeHtml(String(s.id).padStart(2, '0'))}</div>
                   <div class="step-title">
-                    <div>${escapeHtml(s.id)}. ${escapeHtml(s.title)}</div>
+                    <div>${escapeHtml(s.title)}</div>
                     ${s.detail && s.detail !== 'Waiting...' ? `<div class="step-detail-sub">${escapeHtml(s.detail)}</div>` : ''}
                   </div>
                   <span class="mono" style="color:var(--label-3);font-size:11px">${formatDuration(computeLiveDuration(s))}</span>
