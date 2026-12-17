@@ -1521,6 +1521,9 @@ const cameraSpring = {
   tx: 0,
   ty: 0,
   tz: 1,
+  anchor: null,
+  panOmega: 20,
+  zoomOmega: 26,
   active: false,
 };
 const nodeSprings = new Map();
@@ -2135,7 +2138,9 @@ const NODE_SCALE_OMEGA = 22;
 const ACTION_POS_OMEGA = 30;
 const ACTION_SCALE_OMEGA = 32;
 const CAM_PAN_OMEGA = 20;
-const CAM_ZOOM_OMEGA = 23;
+const CAM_ZOOM_OMEGA = 26;
+const CAM_WHEEL_ZOOM_OMEGA = 34;
+const CAM_WHEEL_PAN_OMEGA = 34;
 
 function stepSpringScalar(state, target, omega, dt, posEps = 0.05, velEps = 0.5) {
   const diff = state.v - target;
@@ -2162,6 +2167,9 @@ function stopMotionLoop() {
 
 function cancelCameraTween() {
   cameraSpring.active = false;
+  cameraSpring.anchor = null;
+  cameraSpring.panOmega = CAM_PAN_OMEGA;
+  cameraSpring.zoomOmega = CAM_ZOOM_OMEGA;
   cameraSpring.panX.v = panX;
   cameraSpring.panY.v = panY;
   cameraSpring.zoom.v = zoom;
@@ -2174,8 +2182,8 @@ function cancelCameraTween() {
 }
 
 function commitStageTransform() {
-  const px = cameraSpring.active ? panX.toFixed(1) : Math.round(panX);
-  const py = cameraSpring.active ? panY.toFixed(1) : Math.round(panY);
+  const px = Number(panX.toFixed(2));
+  const py = Number(panY.toFixed(2));
   stage.style.transform = `translate(${px}px, ${py}px) scale(${Number(zoom.toFixed(4))})`;
   document.getElementById('zoom-lbl').textContent = `${Math.round(zoom * 100)}%`;
 }
@@ -2188,10 +2196,10 @@ function applyTransform(animate = false) {
 }
 
 function animateCameraTo(targetPanX, targetPanY, targetZoom, durationMs = 280) {
-  const clampedZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +targetZoom.toFixed(3)));
+  const clampedZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +targetZoom.toFixed(4)));
   const sameTarget = Math.abs(targetPanX - panX) < 0.35
     && Math.abs(targetPanY - panY) < 0.35
-    && Math.abs(clampedZoom - zoom) < 0.0005;
+    && Math.abs(clampedZoom - zoom) < 0.0003;
   if (prefersReducedMotion() || durationMs <= 0 || sameTarget) {
     panX = targetPanX;
     panY = targetPanY;
@@ -2205,7 +2213,15 @@ function animateCameraTo(targetPanX, targetPanY, targetZoom, durationMs = 280) {
     cameraSpring.panX.v = panX;
     cameraSpring.panY.v = panY;
     cameraSpring.zoom.v = zoom;
+  } else if (cameraSpring.anchor) {
+    cameraSpring.panX.v = panX;
+    cameraSpring.panY.v = panY;
+    cameraSpring.panX.vel = 0;
+    cameraSpring.panY.vel = 0;
   }
+  cameraSpring.anchor = null;
+  cameraSpring.panOmega = CAM_PAN_OMEGA;
+  cameraSpring.zoomOmega = CAM_ZOOM_OMEGA;
   cameraSpring.tx = targetPanX;
   cameraSpring.ty = targetPanY;
   cameraSpring.tz = clampedZoom;
@@ -2279,21 +2295,32 @@ function toggleFollow() {
   updateFollowBtn();
 }
 
-function zoomAt(nextZoom, clientX, clientY, animate = false) {
+function zoomAt(nextZoom, clientX, clientY, animate = false, zoomOmega = CAM_ZOOM_OMEGA) {
   const useSpring = animate && !prefersReducedMotion();
   const baseZoom = useSpring && cameraSpring.active ? cameraSpring.tz : zoom;
-  const basePanX = useSpring && cameraSpring.active ? cameraSpring.tx : panX;
-  const basePanY = useSpring && cameraSpring.active ? cameraSpring.ty : panY;
-  const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +nextZoom.toFixed(3)));
-  if (clamped === baseZoom && !useSpring) return;
+  const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +nextZoom.toFixed(4)));
+  if (clamped === baseZoom && (!cameraSpring.active || clamped === zoom)) return;
   const rect = canvasArea.getBoundingClientRect();
   const anchorX = clientX - rect.left;
   const anchorY = clientY - rect.top;
-  const ratio = clamped / baseZoom;
-  const nextPanX = anchorX - (anchorX - basePanX) * ratio;
-  const nextPanY = anchorY - (anchorY - basePanY) * ratio;
+  const worldX = (anchorX - panX) / zoom;
+  const worldY = (anchorY - panY) / zoom;
+  const nextPanX = anchorX - worldX * clamped;
+  const nextPanY = anchorY - worldY * clamped;
   if (useSpring) {
-    animateCameraTo(nextPanX, nextPanY, clamped, 220);
+    if (!cameraSpring.active) {
+      cameraSpring.panX.v = panX;
+      cameraSpring.panY.v = panY;
+      cameraSpring.zoom.v = zoom;
+    }
+    cameraSpring.anchor = { ax: anchorX, ay: anchorY, wx: worldX, wy: worldY };
+    cameraSpring.panOmega = zoomOmega;
+    cameraSpring.zoomOmega = zoomOmega;
+    cameraSpring.tx = nextPanX;
+    cameraSpring.ty = nextPanY;
+    cameraSpring.tz = clamped;
+    cameraSpring.active = true;
+    ensureMotionLoop();
   } else {
     panX = nextPanX;
     panY = nextPanY;
@@ -2301,6 +2328,38 @@ function zoomAt(nextZoom, clientX, clientY, animate = false) {
     cancelCameraTween();
     commitStageTransform();
   }
+}
+
+function panCameraBy(deltaX, deltaY, animate = false, panOmega = CAM_WHEEL_PAN_OMEGA) {
+  const useSpring = animate && !prefersReducedMotion();
+  if (!useSpring) {
+    cancelCameraTween();
+    panX += deltaX;
+    panY += deltaY;
+    commitStageTransform();
+    return;
+  }
+  const baseX = cameraSpring.active ? cameraSpring.tx : panX;
+  const baseY = cameraSpring.active ? cameraSpring.ty : panY;
+  const baseZ = cameraSpring.active ? cameraSpring.tz : zoom;
+  if (!cameraSpring.active) {
+    cameraSpring.panX.v = panX;
+    cameraSpring.panY.v = panY;
+    cameraSpring.zoom.v = zoom;
+  } else if (cameraSpring.anchor) {
+    cameraSpring.panX.v = panX;
+    cameraSpring.panY.v = panY;
+    cameraSpring.panX.vel = 0;
+    cameraSpring.panY.vel = 0;
+  }
+  cameraSpring.anchor = null;
+  cameraSpring.panOmega = panOmega;
+  cameraSpring.zoomOmega = CAM_WHEEL_ZOOM_OMEGA;
+  cameraSpring.tx = baseX + deltaX;
+  cameraSpring.ty = baseY + deltaY;
+  cameraSpring.tz = baseZ;
+  cameraSpring.active = true;
+  ensureMotionLoop();
 }
 
 function setZoom(delta) {
@@ -2572,27 +2631,32 @@ window.addEventListener('mouseup', () => {
 canvasArea.addEventListener('wheel', (e) => {
   e.preventDefault();
   pauseFollowTemporarily();
-  const modeScale = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 400 : 1);
+  const modeScale = e.deltaMode === 1 ? 28 : (e.deltaMode === 2 ? 400 : 1);
   const dx = e.deltaX * modeScale;
   const dy = e.deltaY * modeScale;
 
   if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
     const panDelta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
-    panX -= panDelta;
-    applyTransform(false);
+    if (panDelta !== 0) {
+      const smoothDiscrete = e.deltaMode !== 0 || Math.abs(panDelta) >= 40;
+      panCameraBy(-panDelta, 0, smoothDiscrete, CAM_WHEEL_PAN_OMEGA);
+    }
     return;
   }
 
   if (!e.ctrlKey && !e.metaKey && Math.abs(dx) > Math.abs(dy) * 1.2 && Math.abs(dx) > 0) {
-    panX -= dx;
-    applyTransform(false);
+    panCameraBy(-dx, 0, false);
     return;
   }
 
-  const clampedDy = Math.max(-180, Math.min(180, dy));
-  const factor = Math.exp(-clampedDy * 0.0005);
+  const isPinch = e.ctrlKey || e.metaKey;
+  const maxStep = isPinch ? 60 : 240;
+  const sensitivity = isPinch ? 0.0075 : 0.00145;
+  const clampedDy = Math.max(-maxStep, Math.min(maxStep, dy));
+  if (clampedDy === 0) return;
+  const factor = Math.exp(-clampedDy * sensitivity);
   const baseZoom = cameraSpring.active ? cameraSpring.tz : zoom;
-  zoomAt(baseZoom * factor, e.clientX, e.clientY, true);
+  zoomAt(baseZoom * factor, e.clientX, e.clientY, true, CAM_WHEEL_ZOOM_OMEGA);
 }, { passive: false });
 
 const convOpenState = new Map();
@@ -2867,16 +2931,44 @@ function stepUnifiedMotion(now) {
   let keepRunning = false;
 
   if (cameraSpring.active) {
-    const mx = stepSpringScalar(cameraSpring.panX, cameraSpring.tx, CAM_PAN_OMEGA, dt, 0.08, 0.6);
-    const my = stepSpringScalar(cameraSpring.panY, cameraSpring.ty, CAM_PAN_OMEGA, dt, 0.08, 0.6);
-    const mz = stepSpringScalar(cameraSpring.zoom, cameraSpring.tz, CAM_ZOOM_OMEGA, dt, 0.0004, 0.004);
-    panX = cameraSpring.panX.v;
-    panY = cameraSpring.panY.v;
-    zoom = cameraSpring.zoom.v;
-    if (mx || my || mz) {
-      keepRunning = true;
+    if (cameraSpring.anchor) {
+      const mz = stepSpringScalar(
+        cameraSpring.zoom,
+        cameraSpring.tz,
+        cameraSpring.zoomOmega || CAM_WHEEL_ZOOM_OMEGA,
+        dt,
+        0.0003,
+        0.01
+      );
+      zoom = cameraSpring.zoom.v;
+      panX = cameraSpring.anchor.ax - cameraSpring.anchor.wx * zoom;
+      panY = cameraSpring.anchor.ay - cameraSpring.anchor.wy * zoom;
+      cameraSpring.panX.v = panX;
+      cameraSpring.panY.v = panY;
+      cameraSpring.tx = cameraSpring.anchor.ax - cameraSpring.anchor.wx * cameraSpring.tz;
+      cameraSpring.ty = cameraSpring.anchor.ay - cameraSpring.anchor.wy * cameraSpring.tz;
+      cameraSpring.panX.vel = 0;
+      cameraSpring.panY.vel = 0;
+      if (mz) {
+        keepRunning = true;
+      } else {
+        cameraSpring.active = false;
+        cameraSpring.anchor = null;
+      }
     } else {
-      cameraSpring.active = false;
+      const pOmega = cameraSpring.panOmega || CAM_PAN_OMEGA;
+      const zOmega = cameraSpring.zoomOmega || CAM_ZOOM_OMEGA;
+      const mx = stepSpringScalar(cameraSpring.panX, cameraSpring.tx, pOmega, dt, 0.08, 0.6);
+      const my = stepSpringScalar(cameraSpring.panY, cameraSpring.ty, pOmega, dt, 0.08, 0.6);
+      const mz = stepSpringScalar(cameraSpring.zoom, cameraSpring.tz, zOmega, dt, 0.0003, 0.01);
+      panX = cameraSpring.panX.v;
+      panY = cameraSpring.panY.v;
+      zoom = cameraSpring.zoom.v;
+      if (mx || my || mz) {
+        keepRunning = true;
+      } else {
+        cameraSpring.active = false;
+      }
     }
     commitStageTransform();
   }

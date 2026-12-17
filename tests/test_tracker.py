@@ -224,6 +224,8 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertIn("stageCrossFade", html)
         self.assertIn("inspBodyFade", html)
         self.assertIn("node-exiting", html)
+        self.assertIn("CAM_WHEEL_ZOOM_OMEGA", html)
+        self.assertIn("panCameraBy", html)
         self.assertNotIn("status-dot", html)
         self.assertNotIn("step-handle-count", html)
         self.assertNotIn("Chưa truy cập file", html)
