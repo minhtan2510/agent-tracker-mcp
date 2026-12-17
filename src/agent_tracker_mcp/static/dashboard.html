@@ -67,25 +67,48 @@
     height: 100vh;
     transition: grid-template-columns 0.28s var(--ease-apple);
   }
+  .app.sidebar-closed {
+    grid-template-columns: 0px 1fr 348px;
+  }
   .app.insp-closed {
     grid-template-columns: 256px 1fr 0px;
+  }
+  .app.sidebar-closed.insp-closed {
+    grid-template-columns: 0px 1fr 0px;
   }
 
   @media (max-width: 1120px) {
     .app { grid-template-columns: 220px 1fr 310px; }
+    .app.sidebar-closed { grid-template-columns: 0px 1fr 310px; }
     .app.insp-closed { grid-template-columns: 220px 1fr 0px; }
+    .app.sidebar-closed.insp-closed { grid-template-columns: 0px 1fr 0px; }
   }
 
   /* Left Sidebar */
   .sidebar {
     background: var(--bg-elevated);
     border-right: 1px solid var(--separator);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-width: 0;
+    transition: opacity 0.2s var(--ease-apple), visibility 0s linear 0s;
+  }
+  .sidebar-inner {
+    flex: 1;
+    min-width: 220px;
     padding: 16px 12px;
     display: flex;
     flex-direction: column;
     gap: 12px;
     overflow-y: auto;
-    min-width: 0;
+  }
+  .app.sidebar-closed .sidebar {
+    border-right: none;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.16s var(--ease-apple), visibility 0s linear 0.28s;
   }
 
   .brand {
@@ -94,6 +117,12 @@
     justify-content: space-between;
     padding: 4px 8px;
     gap: 8px;
+  }
+  .brand-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
   }
   .brand-name {
     font-size: 14px;
@@ -236,9 +265,9 @@
   }
 
   .wf-card:focus-visible,
+  .conv-header:focus-visible,
   .node-card:focus-visible,
   .tool-btn:focus-visible,
-  .icon-btn:focus-visible,
   .seg-btn:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
@@ -284,6 +313,13 @@
     backdrop-filter: saturate(180%) blur(20px);
     -webkit-backdrop-filter: saturate(180%) blur(20px);
     border-bottom: 1px solid var(--separator);
+  }
+  .topbar-leading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
   }
   .topbar-left { min-width: 0; }
   .topbar-left h1 {
@@ -404,19 +440,57 @@
     color: var(--green);
   }
 
-  .insp-open-btn {
-    display: none;
-    font: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    padding: 5px 12px;
-    border-radius: var(--r-pill);
-    background: var(--accent-tint);
-    border: 1px solid rgba(10, 132, 255, 0.35);
-    color: var(--accent-text);
+  .panel-toggle-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: none;
+    background: transparent;
+    color: var(--label-2);
+    display: inline-grid;
+    place-items: center;
     cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.18s var(--ease-apple), color 0.18s var(--ease-apple), transform 0.12s var(--ease-apple);
   }
-  .app.insp-closed .insp-open-btn { display: inline-flex; align-items: center; gap: 6px; }
+  .panel-toggle-btn svg {
+    width: 18px;
+    height: 18px;
+    display: block;
+  }
+  .panel-toggle-btn .pane-fill {
+    fill: currentColor;
+    fill-opacity: 0;
+    transition: fill-opacity 0.2s var(--ease-apple);
+  }
+  .panel-toggle-btn[aria-pressed="true"] {
+    color: var(--label);
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .panel-toggle-btn[aria-pressed="true"] .pane-fill {
+    fill-opacity: 0.34;
+  }
+  .panel-toggle-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--label);
+  }
+  .panel-toggle-btn:active {
+    transform: scale(0.94);
+    background: rgba(255, 255, 255, 0.16);
+  }
+  .panel-toggle-btn:focus-visible,
+  .drawer-close-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .drawer-close-btn {
+    display: none;
+  }
+
+  .panel-backdrop {
+    display: none;
+  }
 
   .topbar-progress {
     position: absolute;
@@ -835,10 +909,18 @@
     flex-direction: column;
     overflow: hidden;
     min-width: 0;
+    transition: opacity 0.2s var(--ease-apple), visibility 0s linear 0s;
   }
-  .app.insp-closed .inspector { border-left: none; }
+  .app.insp-closed .inspector {
+    border-left: none;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.16s var(--ease-apple), visibility 0s linear 0.28s;
+  }
 
   .insp-head {
+    min-width: 280px;
     padding: 14px 16px;
     border-bottom: 1px solid var(--separator);
     display: flex;
@@ -863,22 +945,9 @@
     text-transform: uppercase;
     flex-shrink: 0;
   }
-  .icon-btn {
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    border: 1px solid var(--separator);
-    background: rgba(255, 255, 255, 0.05);
-    color: var(--label-2);
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background 0.2s var(--ease-apple), color 0.2s var(--ease-apple);
-  }
-  .icon-btn:hover { background: rgba(255, 255, 255, 0.12); color: var(--label); }
 
   .insp-body {
+    min-width: 256px;
     padding: 16px;
     overflow-y: auto;
     display: flex;
@@ -966,31 +1035,127 @@
   }
   .log-line:last-child { border-bottom: none; }
 
+  @media (max-width: 899px) {
+    .app,
+    .app.sidebar-closed,
+    .app.insp-closed,
+    .app.sidebar-closed.insp-closed {
+      grid-template-columns: 0px 1fr 0px;
+    }
+    .sidebar,
+    .inspector {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      z-index: 35;
+      background: var(--bg-glass);
+      backdrop-filter: saturate(180%) blur(24px);
+      -webkit-backdrop-filter: saturate(180%) blur(24px);
+      box-shadow: 0 20px 54px rgba(0, 0, 0, 0.62);
+      transition: transform 0.28s var(--ease-apple), opacity 0.2s var(--ease-apple), visibility 0s linear 0s;
+    }
+    .sidebar {
+      left: 0;
+      width: min(272px, 84vw);
+      transform: translateX(0);
+    }
+    .app.sidebar-closed .sidebar {
+      transform: translateX(-100%);
+      transition: transform 0.28s var(--ease-apple), opacity 0.16s var(--ease-apple), visibility 0s linear 0.28s;
+    }
+    .inspector {
+      right: 0;
+      width: min(348px, 90vw);
+      transform: translateX(0);
+    }
+    .app.insp-closed .inspector {
+      transform: translateX(100%);
+      transition: transform 0.28s var(--ease-apple), opacity 0.16s var(--ease-apple), visibility 0s linear 0.28s;
+    }
+    .drawer-close-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 1px solid var(--separator);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--label-2);
+      display: inline-grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .drawer-close-btn:hover { background: rgba(255, 255, 255, 0.12); color: var(--label); }
+    .panel-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgba(0, 0, 0, 0.45);
+      display: block;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.24s var(--ease-apple), visibility 0s linear 0.24s;
+    }
+    .panel-backdrop.visible {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transition: opacity 0.24s var(--ease-apple), visibility 0s linear 0s;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .edge-particle { display: none; }
     .edge-line.running, .pill-live::before, .status-running .status-dot { animation: none !important; }
-    .node-card, .wf-card, .app { transition: none !important; }
+    .node-card, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn { transition: none !important; }
   }
 </style>
 </head>
 <body>
 <div class="app" id="app">
-  <aside class="sidebar" aria-label="Workflow list">
-    <div class="brand">
-      <span class="brand-name">Agent Tracker</span>
-      <span class="pill-live" id="conn-pill">Live</span>
-    </div>
-    <div class="section-lbl">Workflows</div>
-    <div class="wf-list" id="wf-list">
-      <div class="wf-empty">Đang kết nối...</div>
+  <div class="panel-backdrop" id="panel-backdrop" aria-hidden="true" onclick="closeNarrowDrawers()"></div>
+  <aside class="sidebar" id="sidebar-panel" aria-label="Workflow list">
+    <div class="sidebar-inner">
+      <div class="brand">
+        <span class="brand-name">Agent Tracker</span>
+        <div class="brand-actions">
+          <span class="pill-live" id="conn-pill">Live</span>
+          <button type="button" class="drawer-close-btn" onclick="setLeftPanelOpen(false)" aria-label="Đóng danh sách workflow">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="section-lbl">Workflows</div>
+      <div class="wf-list" id="wf-list">
+        <div class="wf-empty">Đang kết nối...</div>
+      </div>
     </div>
   </aside>
 
   <main class="main">
     <header class="topbar">
-      <div class="topbar-left">
-        <h1 id="wf-title">Chưa có workflow nào</h1>
-        <div class="topbar-sub" id="wf-sub">Chờ agent khởi tạo workflow qua MCP...</div>
+      <div class="topbar-leading">
+        <button
+          type="button"
+          class="panel-toggle-btn"
+          id="sidebar-toggle-btn"
+          onclick="toggleLeftPanel()"
+          aria-controls="sidebar-panel"
+          aria-expanded="true"
+          aria-pressed="true"
+          aria-label="Thu gọn panel trái"
+          title="Thu gọn panel trái (⌘B / Ctrl+B)"
+        >
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect class="pane-fill" x="2.75" y="3.75" width="5" height="12.5" rx="1.5"/>
+            <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.75" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M7.75 4v12" stroke="currentColor" stroke-width="1.5"/>
+          </svg>
+        </button>
+        <div class="topbar-left">
+          <h1 id="wf-title">Chưa có workflow nào</h1>
+          <div class="topbar-sub" id="wf-sub">Chờ agent khởi tạo workflow qua MCP...</div>
+        </div>
       </div>
       <div class="topbar-right">
         <div class="update-wrap" id="update-wrap">
@@ -1006,7 +1171,23 @@
           </div>
         </div>
         <span class="tag-pill" id="wf-status-pill">Idle</span>
-        <button type="button" class="insp-open-btn" id="insp-open-btn" onclick="toggleInspector(true)">Inspector</button>
+        <button
+          type="button"
+          class="panel-toggle-btn"
+          id="insp-toggle-btn"
+          onclick="toggleRightPanel()"
+          aria-controls="inspector-panel"
+          aria-expanded="true"
+          aria-pressed="true"
+          aria-label="Thu gọn panel phải"
+          title="Thu gọn panel phải (⌥⌘B / Ctrl+Alt+B)"
+        >
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect class="pane-fill" x="12.25" y="3.75" width="5" height="12.5" rx="1.5"/>
+            <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.75" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M12.25 4v12" stroke="currentColor" stroke-width="1.5"/>
+          </svg>
+        </button>
       </div>
       <div class="topbar-progress" aria-hidden="true">
         <div class="topbar-progress-fill" id="wf-progress-fill"></div>
@@ -1031,13 +1212,13 @@
     </div>
   </main>
 
-  <aside class="inspector" aria-label="Agent inspector">
+  <aside class="inspector" id="inspector-panel" aria-label="Agent inspector">
     <div class="insp-head">
       <div class="insp-head-left">
         <h2 id="insp-name">—</h2>
         <span class="insp-badge" id="insp-status">—</span>
       </div>
-      <button type="button" class="icon-btn" onclick="toggleInspector(false)" aria-label="Đóng inspector">
+      <button type="button" class="drawer-close-btn" onclick="setRightPanelOpen(false)" aria-label="Đóng inspector">
         <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>
       </button>
     </div>
@@ -1090,6 +1271,11 @@ let lastMountedGraphSignature = null;
 let lastRenderedNodes = [];
 
 const appEl = document.getElementById('app');
+const sidebarEl = document.getElementById('sidebar-panel');
+const inspectorEl = document.getElementById('inspector-panel');
+const sidebarToggleBtn = document.getElementById('sidebar-toggle-btn');
+const inspToggleBtn = document.getElementById('insp-toggle-btn');
+const panelBackdropEl = document.getElementById('panel-backdrop');
 const connPillEl = document.getElementById('conn-pill');
 const wfListEl = document.getElementById('wf-list');
 const wfTitleEl = document.getElementById('wf-title');
@@ -1704,10 +1890,197 @@ function fitView(userInitiated = false) {
   applyTransform(Boolean(userInitiated));
 }
 
-function toggleInspector(open) {
-  appEl.classList.toggle('insp-closed', !open);
-  setTimeout(() => fitView(false), 300);
+const STORAGE_KEY_LEFT_PANEL = 'agentTracker.leftPanelOpen';
+const STORAGE_KEY_RIGHT_PANEL = 'agentTracker.rightPanelOpen';
+const narrowViewportMql = window.matchMedia('(max-width: 899px)');
+let desktopLeftOpen = readStoredPanelState(STORAGE_KEY_LEFT_PANEL, true);
+let desktopRightOpen = readStoredPanelState(STORAGE_KEY_RIGHT_PANEL, true);
+let narrowLeftOpen = false;
+let narrowRightOpen = false;
+let panelLayoutTimer = null;
+
+function isNarrowViewport() {
+  return narrowViewportMql.matches;
 }
+
+function readStoredPanelState(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+  } catch (_) {}
+  return fallback;
+}
+
+function writeStoredPanelState(key, value) {
+  try {
+    window.localStorage.setItem(key, value ? 'true' : 'false');
+  } catch (_) {}
+}
+
+function updatePanelButtonState(btn, open, openLabel, closeLabel, shortcutHint) {
+  if (!btn) return;
+  const label = open ? closeLabel : openLabel;
+  btn.setAttribute('aria-pressed', open ? 'true' : 'false');
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  btn.setAttribute('aria-label', label);
+  btn.title = `${label} (${shortcutHint})`;
+}
+
+function applyPanelStates({ recenter = false } = {}) {
+  const narrow = isNarrowViewport();
+  const leftOpen = narrow ? narrowLeftOpen : desktopLeftOpen;
+  const rightOpen = narrow ? narrowRightOpen : desktopRightOpen;
+
+  appEl.classList.toggle('sidebar-closed', !leftOpen);
+  appEl.classList.toggle('insp-closed', !rightOpen);
+
+  if (sidebarEl) {
+    sidebarEl.setAttribute('aria-hidden', leftOpen ? 'false' : 'true');
+    sidebarEl.inert = !leftOpen;
+  }
+  if (inspectorEl) {
+    inspectorEl.setAttribute('aria-hidden', rightOpen ? 'false' : 'true');
+    inspectorEl.inert = !rightOpen;
+  }
+  if (panelBackdropEl) {
+    const showBackdrop = narrow && (leftOpen || rightOpen);
+    panelBackdropEl.classList.toggle('visible', showBackdrop);
+    panelBackdropEl.setAttribute('aria-hidden', showBackdrop ? 'false' : 'true');
+  }
+
+  updatePanelButtonState(
+    sidebarToggleBtn,
+    leftOpen,
+    'Mở rộng panel trái',
+    'Thu gọn panel trái',
+    '⌘B / Ctrl+B'
+  );
+  updatePanelButtonState(
+    inspToggleBtn,
+    rightOpen,
+    'Mở rộng panel phải',
+    'Thu gọn panel phải',
+    '⌥⌘B / Ctrl+Alt+B'
+  );
+
+  if (recenter && !narrow) {
+    if (panelLayoutTimer) {
+      clearTimeout(panelLayoutTimer);
+      panelLayoutTimer = null;
+    }
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const delay = reducedMotion ? 0 : 300;
+    panelLayoutTimer = setTimeout(() => {
+      panelLayoutTimer = null;
+      const wf = getSelectedWorkflow();
+      if (wf && followMode && !followManuallyDisabled) {
+        const activeNode = findActiveFocusNode(lastRenderedNodes);
+        if (activeNode) {
+          focusNode(activeNode, null, false);
+          return;
+        }
+      }
+      fitView(false);
+    }, delay);
+  }
+}
+
+function setLeftPanelOpen(open) {
+  const next = Boolean(open);
+  if (isNarrowViewport()) {
+    narrowLeftOpen = next;
+    if (next) narrowRightOpen = false;
+  } else {
+    desktopLeftOpen = next;
+    writeStoredPanelState(STORAGE_KEY_LEFT_PANEL, next);
+  }
+  applyPanelStates({ recenter: true });
+}
+
+function setRightPanelOpen(open) {
+  const next = Boolean(open);
+  if (isNarrowViewport()) {
+    narrowRightOpen = next;
+    if (next) narrowLeftOpen = false;
+  } else {
+    desktopRightOpen = next;
+    writeStoredPanelState(STORAGE_KEY_RIGHT_PANEL, next);
+  }
+  applyPanelStates({ recenter: true });
+}
+
+function toggleLeftPanel() {
+  const current = isNarrowViewport() ? narrowLeftOpen : desktopLeftOpen;
+  setLeftPanelOpen(!current);
+}
+
+function toggleRightPanel() {
+  const current = isNarrowViewport() ? narrowRightOpen : desktopRightOpen;
+  setRightPanelOpen(!current);
+}
+
+function closeNarrowDrawers() {
+  if (!isNarrowViewport()) return;
+  if (!narrowLeftOpen && !narrowRightOpen) return;
+  narrowLeftOpen = false;
+  narrowRightOpen = false;
+  applyPanelStates({ recenter: false });
+}
+
+function toggleInspector(open) {
+  if (typeof open === 'boolean') {
+    setRightPanelOpen(open);
+  } else {
+    toggleRightPanel();
+  }
+}
+
+if (typeof narrowViewportMql.addEventListener === 'function') {
+  narrowViewportMql.addEventListener('change', (e) => {
+    if (e.matches) {
+      narrowLeftOpen = false;
+      narrowRightOpen = false;
+    }
+    applyPanelStates({ recenter: !e.matches });
+  });
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.repeat) return;
+  const activeTag = document.activeElement ? document.activeElement.tagName : '';
+  if (
+    activeTag === 'INPUT' ||
+    activeTag === 'TEXTAREA' ||
+    activeTag === 'SELECT' ||
+    (document.activeElement && document.activeElement.isContentEditable)
+  ) {
+    return;
+  }
+
+  if (e.key === 'Escape' && isNarrowViewport() && (narrowLeftOpen || narrowRightOpen)) {
+    const popover = document.getElementById('update-popover');
+    if (!popover || popover.hidden) {
+      e.preventDefault();
+      closeNarrowDrawers();
+      return;
+    }
+  }
+
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod || e.shiftKey) return;
+  const isKeyB = e.code === 'KeyB' || (e.key && e.key.toLowerCase() === 'b');
+  if (!isKeyB) return;
+
+  e.preventDefault();
+  if (e.altKey) {
+    toggleRightPanel();
+  } else {
+    toggleLeftPanel();
+  }
+});
+
+applyPanelStates({ recenter: false });
 
 // Drag-to-pan on empty canvas
 let dragging = false, startX = 0, startY = 0, origX = 0, origY = 0;
@@ -1838,6 +2211,7 @@ function renderSidebar(workflows, activeId) {
         hasFittedWorkflowId = null;
         lastMountedGraphSignature = null;
         convOpenState.set(grp.id, true);
+        if (isNarrowViewport()) closeNarrowDrawers();
         renderAll();
       };
       btn.innerHTML = `

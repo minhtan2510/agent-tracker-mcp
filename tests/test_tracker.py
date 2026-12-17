@@ -181,6 +181,14 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertIn("step-toggle-btn", html)
         self.assertIn("computeGraphSignature", html)
         self.assertIn("data-live-step-dur", html)
+        self.assertIn("sidebar-toggle-btn", html)
+        self.assertIn("insp-toggle-btn", html)
+        self.assertIn("sidebar-closed", html)
+        self.assertIn("agentTracker.leftPanelOpen", html)
+        self.assertIn("agentTracker.rightPanelOpen", html)
+        self.assertIn("toggleLeftPanel", html)
+        self.assertIn("toggleRightPanel", html)
+        self.assertIn("(max-width: 899px)", html)
 
     def test_conversation_grouping_metadata_and_runtime_fallback(self) -> None:
         store = WorkflowStore()
