@@ -46,6 +46,18 @@ def _status_to_log_level(status: str) -> str:
     return "info"
 
 
+def _close_step(step: dict[str, Any], target_status: str, now_ts: float, now_str: str) -> None:
+    """Transition a step into a terminal status and finalize timing fields."""
+    step["status"] = target_status
+    step["updated_at"] = now_str
+    if step.get("detail") == "Waiting...":
+        step["detail"] = ""
+    if step["started_ts"] is None:
+        step["started_ts"] = now_ts
+    step["finished_ts"] = now_ts
+    step["duration_sec"] = _compute_duration(step["started_ts"], now_ts)
+
+
 class WorkflowStore:
     """Thread-safe in-memory store for multiple concurrent and historical workflows."""
 
@@ -340,17 +352,12 @@ class WorkflowStore:
             prev_status = step["status"]
 
             if status == "running":
-                # Auto-complete earlier running steps so callers can advance with a single update_step call.
+                # Auto-complete earlier running or skipped-over pending steps so callers advance cleanly.
                 for prev_step in steps[: step_index - 1]:
-                    if prev_step["status"] == "running":
-                        prev_step["status"] = "done"
-                        prev_step["updated_at"] = now_str
-                        if prev_step["started_ts"] is None:
-                            prev_step["started_ts"] = now_ts
-                        prev_step["finished_ts"] = now_ts
-                        prev_step["duration_sec"] = _compute_duration(prev_step["started_ts"], now_ts)
+                    if prev_step["status"] in ("running", "pending"):
+                        _close_step(prev_step, "done", now_ts, now_str)
                         prev_agent = workflow.get("agents", {}).get(prev_step["agent"])
-                        if prev_agent is not None:
+                        if prev_agent is not None and prev_agent.get("status") == "running":
                             has_other_running = any(
                                 s["status"] == "running" and s["agent"] == prev_step["agent"]
                                 for s in steps
@@ -380,10 +387,7 @@ class WorkflowStore:
                 step["finished_ts"] = None
                 step["duration_sec"] = None
             elif status in _TERMINAL_STEP_STATUSES:
-                if step["started_ts"] is None:
-                    step["started_ts"] = now_ts
-                step["finished_ts"] = now_ts
-                step["duration_sec"] = _compute_duration(step["started_ts"], step["finished_ts"])
+                _close_step(step, status, now_ts, now_str)
 
             workflow["updated_at"] = now_str
             if workflow["status"] in ("done", "error") and status == "running":
@@ -580,18 +584,16 @@ class WorkflowStore:
             workflow["finished_ts"] = now_ts
             workflow["duration_sec"] = _compute_duration(workflow.get("started_ts"), now_ts)
 
-            # Close any dangling running steps so timers stop accurately.
+            # Close dangling running steps (and unstarted pending steps on success) so none stay stuck.
+            closeable_statuses = ("running", "pending") if status == "done" else ("running",)
             for step in workflow["steps"]:
-                if step["status"] == "running":
-                    step["status"] = status
-                    step["updated_at"] = now_str
-                    if step["started_ts"] is None:
-                        step["started_ts"] = now_ts
-                    step["finished_ts"] = now_ts
-                    step["duration_sec"] = _compute_duration(step["started_ts"], now_ts)
+                if step["status"] in closeable_statuses:
+                    _close_step(step, status, now_ts, now_str)
 
             for agent_rec in workflow.get("agents", {}).values():
-                if agent_rec.get("status") == "running":
+                if agent_rec.get("status") == "running" or (
+                    status == "done" and agent_rec.get("status") == "pending"
+                ):
                     agent_rec["status"] = status
                     agent_rec["updated_at"] = now_str
 

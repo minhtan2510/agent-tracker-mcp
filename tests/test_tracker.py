@@ -279,6 +279,29 @@ class WorkflowStoreTests(unittest.TestCase):
             ["file_6.py", "file_7.py"],
         )
 
+    def test_auto_complete_prior_pending_and_finish_pending_steps(self) -> None:
+        store = WorkflowStore()
+        wf_id, _ = store.init_workflow("Skip Step 1", ["S1", "S2", "S3", "S4"])
+        store.update_step(wf_id, 2, "skipped", "Not needed")
+        store.update_step(wf_id, 3, "running", "Executing 3")
+
+        mid = store.get_workflow_state(wf_id)
+        self.assertIsNotNone(mid)
+        self.assertEqual(mid["steps"][0]["status"], "done")
+        self.assertEqual(mid["steps"][0]["detail"], "")
+        self.assertIsNotNone(mid["steps"][0]["duration_sec"])
+        self.assertEqual(mid["steps"][1]["status"], "skipped")
+        self.assertEqual(mid["steps"][2]["status"], "running")
+        self.assertEqual(mid["steps"][3]["status"], "pending")
+
+        done_wf = store.finish_workflow(wf_id, status="done")
+        self.assertEqual([s["status"] for s in done_wf["steps"]], ["done", "skipped", "done", "done"])
+
+        wf_err, _ = store.init_workflow("Error Flow", ["E1", "E2", "E3"])
+        store.update_step(wf_err, 2, "running", "Working on 2")
+        err_wf = store.finish_workflow(wf_err, status="error")
+        self.assertEqual([s["status"] for s in err_wf["steps"]], ["done", "error", "pending"])
+
     def test_mcp_tool_compact_responses(self) -> None:
         import agent_tracker_mcp as mcp_mod
 
