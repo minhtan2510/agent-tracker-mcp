@@ -160,15 +160,6 @@
     animation: none;
   }
 
-  .section-lbl {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--label-3);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    padding: 4px 8px 0;
-  }
-
   .wf-list { display: flex; flex-direction: column; gap: 6px; }
   .wf-empty {
     padding: 12px 8px;
@@ -252,9 +243,12 @@
     color: inherit;
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 12px;
-    padding: 10px 12px;
-    min-height: 44px;
+    border-radius: 10px;
+    padding: 8px 10px;
+    min-height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     cursor: pointer;
     transition: background 0.2s var(--ease-apple), border-color 0.2s var(--ease-apple);
   }
@@ -273,23 +267,28 @@
     outline-offset: 2px;
   }
 
-  .wf-row-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
   .wf-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .wf-dot.running {
+    box-shadow: 0 0 0 3px rgba(255, 159, 10, 0.24);
+    animation: pulseDot 1.4s var(--ease-apple) infinite;
+  }
   .wf-title {
-    font-size: 13.5px;
-    font-weight: 600;
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .wf-meta {
-    display: flex;
-    justify-content: space-between;
-    padding-left: 15px;
-    font-size: 12px;
+  .wf-card.active .wf-title { font-weight: 600; }
+  .wf-count-pill {
+    font-size: 11.5px;
     color: var(--label-2);
     font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
   }
+  .wf-count-pill.error { color: var(--red); font-weight: 600; }
 
   /* Center Canvas */
   .main {
@@ -621,7 +620,7 @@
   .node-card {
     position: absolute;
     width: 256px;
-    min-height: 128px;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -755,9 +754,6 @@
     .node-card, .guide-ring, .edge-line, .graph-stage.camera-animating { transition: none !important; }
     .node-card.node-entering, .node-card.step-just-activated { animation: none !important; }
   }
-  .node-card.node-step-card {
-    min-height: 122px;
-  }
   .node-card.node-step-card .node-step {
     white-space: normal;
     display: -webkit-box;
@@ -766,12 +762,12 @@
   }
   .node-card.node-action-card {
     width: 214px;
-    min-height: 82px;
     padding: 10px 12px;
     gap: 6px;
     border-radius: 12px;
   }
   .node-card.node-action-card .node-name {
+    flex: none;
     font-size: 13px;
   }
   .node-card.node-action-card .node-step {
@@ -785,27 +781,78 @@
     border-style: dashed;
     min-height: 64px;
   }
-  .step-role-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
+  .node-card.node-step-card.has-branch-port {
+    padding-right: 24px;
   }
   .step-toggle-btn {
-    border: 1px solid var(--separator-strong);
-    background: var(--bg-cell);
+    position: absolute;
+    left: 100%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 4;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1.5px solid var(--separator-strong);
+    background: #1b1e28;
     color: var(--label-2);
-    border-radius: 5px;
-    padding: 1px 6px;
-    font-size: 10.5px;
-    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    border-radius: 50%;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
     cursor: pointer;
-    flex-shrink: 0;
-    transition: background 0.15s ease, color 0.15s ease;
+    transition:
+      background 0.18s var(--ease-apple),
+      border-color 0.18s var(--ease-apple),
+      color 0.18s var(--ease-apple),
+      transform 0.18s var(--ease-apple);
   }
   .step-toggle-btn:hover {
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--bg-cell-hover);
+    border-color: rgba(255, 255, 255, 0.32);
     color: var(--label);
+    transform: translate(-50%, -50%) scale(1.12);
+  }
+  .step-toggle-btn:active {
+    transform: translate(-50%, -50%) scale(0.94);
+  }
+  .step-toggle-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .step-toggle-chevron {
+    width: 12px;
+    height: 12px;
+    display: block;
+    transition: transform 0.22s var(--ease-apple);
+  }
+  .step-toggle-btn.expanded {
+    background: #1b2230;
+    border-color: rgba(64, 156, 255, 0.6);
+    color: var(--accent-text);
+  }
+  .step-toggle-btn.expanded .step-toggle-chevron {
+    transform: rotate(180deg);
+  }
+  .node-step-card.status-running .step-toggle-btn {
+    border-color: rgba(255, 159, 10, 0.55);
+    color: var(--orange);
+  }
+  .node-step-card.status-running .step-toggle-btn.expanded,
+  .node-step-card.status-running .step-toggle-btn:hover {
+    background: #262119;
+    border-color: rgba(255, 159, 10, 0.78);
+    color: var(--orange);
+  }
+  .node-step-card.status-done .step-toggle-btn.expanded {
+    background: #16231b;
+    border-color: rgba(50, 215, 75, 0.65);
+    color: var(--green);
+  }
+  .node-step-card.status-error .step-toggle-btn.expanded {
+    background: #271619;
+    border-color: rgba(255, 69, 58, 0.7);
+    color: var(--red);
   }
   .action-count-pill {
     font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -1106,8 +1153,8 @@
 
   @media (prefers-reduced-motion: reduce) {
     .edge-particle { display: none; }
-    .edge-line.running, .pill-live::before, .status-running .status-dot { animation: none !important; }
-    .node-card, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn { transition: none !important; }
+    .edge-line.running, .pill-live::before, .status-running .status-dot, .wf-dot.running { animation: none !important; }
+    .node-card, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .step-toggle-chevron { transition: none !important; }
   }
 </style>
 </head>
@@ -1125,7 +1172,6 @@
           </button>
         </div>
       </div>
-      <div class="section-lbl">Workflows</div>
       <div class="wf-list" id="wf-list">
         <div class="wf-empty">Đang kết nối...</div>
       </div>
@@ -1468,7 +1514,7 @@ function buildAgentGraph(wf) {
       }
     }
     if (!node.stepTitle) {
-      node.stepTitle = node.detail || (node.status === 'done' ? 'Hoàn thành tác vụ' : 'Đang chờ...');
+      node.stepTitle = node.detail || '';
     }
     node.role = node.id === defaultAgent ? 'Root Agent' : 'Subagent';
     node.icon = pickIcon(node.name, node.id === defaultAgent, node.status);
@@ -1536,13 +1582,6 @@ function buildAgentGraph(wf) {
     const stepFile = s.active_file || (s.status === 'running' && ownerNode ? ownerNode.activeFile : '');
     const stepAction = s.file_action || (stepFile && ownerNode && ownerNode.activeFile === stepFile ? ownerNode.activeAction : (stepFile ? 'read' : ''));
     const cleanDetail = (s.detail && s.detail !== 'Waiting...') ? s.detail : '';
-    const fallbackDetail = s.status === 'done'
-      ? 'Hoàn thành bước'
-      : s.status === 'skipped'
-        ? 'Đã bỏ qua bước'
-        : s.status === 'error'
-          ? 'Bước gặp lỗi'
-          : 'Đang chờ thực hiện...';
     const ownerFiles = ownerNode ? ownerNode.files : [];
     const dedupList = stepActivitiesMap.has(s.id)
       ? Array.from(stepActivitiesMap.get(s.id).values()).reverse()
@@ -1554,11 +1593,10 @@ function buildAgentGraph(wf) {
 
     const expandKey = `${wf.id}::step-${s.id}`;
     const hasRunningStep = rawSteps.some(st => st.status === 'running');
-    const isSelectedStep = selectedAgentId === `step-${s.id}`;
     const isExpanded = dedupList.length > 0 && (
       stepExpandState.has(expandKey)
         ? stepExpandState.get(expandKey)
-        : (s.status === 'running' || isSelectedStep || (!hasRunningStep && s.id === latestActiveStepId))
+        : (s.status === 'running' || (!hasRunningStep && s.id === latestActiveStepId))
     );
 
     const stepNode = {
@@ -1574,7 +1612,7 @@ function buildAgentGraph(wf) {
       role: `Step ${s.id}${dur && dur !== '—' ? ' · ' + dur : ''}`,
       parent: owner,
       status: s.status || 'pending',
-      stepTitle: cleanDetail || fallbackDetail,
+      stepTitle: cleanDetail,
       detail: cleanDetail,
       activeFile: stepFile,
       activeAction: stepAction,
@@ -1661,7 +1699,14 @@ function buildAgentGraph(wf) {
   });
 
   function estHeight(n) {
-    return (n.nodeType === 'action' || n.nodeType === 'action-more') ? ACTION_H_EST : NODE_H_EST;
+    if (n.nodeType === 'action-more') return 64;
+    if (n.nodeType === 'action') {
+      const hasSub = Boolean(n.detail && n.detail !== n.filePath && n.detail !== n.name);
+      return hasSub ? 92 : 70;
+    }
+    const hasText = Boolean(n.stepTitle);
+    const hasFile = Boolean(n.activeFile && !(n.nodeType === 'step' && n.isExpanded));
+    return 74 + (hasText ? 46 : 0) + (hasFile ? 42 : 0);
   }
 
   const subtreeHCache = new Map();
@@ -2204,6 +2249,9 @@ function renderSidebar(workflows, activeId) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `wf-card${wf.id === activeId ? ' active' : ''}`;
+      const wfSummaryText = `${wf.task_title} — ${wf.completed_steps}/${wf.total_steps} bước (${statusLabel(wf.status)})`;
+      btn.setAttribute('aria-label', wfSummaryText);
+      btn.title = wfSummaryText;
       btn.onclick = () => {
         selectedWorkflowId = wf.id;
         userPinnedWorkflow = wf.id !== currentSnapshot.active_workflow_id;
@@ -2214,15 +2262,13 @@ function renderSidebar(workflows, activeId) {
         if (isNarrowViewport()) closeNarrowDrawers();
         renderAll();
       };
+      const countText = wf.status === 'error'
+        ? `Lỗi · ${wf.completed_steps}/${wf.total_steps}`
+        : `${wf.completed_steps}/${wf.total_steps}`;
       btn.innerHTML = `
-        <div class="wf-row-top">
-          <span class="wf-dot" style="background: ${statusColor(wf.status)}"></span>
-          <span class="wf-title">${escapeHtml(wf.task_title)}</span>
-        </div>
-        <div class="wf-meta">
-          <span>${wf.completed_steps}/${wf.total_steps} bước</span>
-          <span>${statusLabel(wf.status)}</span>
-        </div>
+        <span class="wf-dot${wf.status === 'running' ? ' running' : ''}" style="background: ${statusColor(wf.status)}"></span>
+        <span class="wf-title">${escapeHtml(wf.task_title)}</span>
+        <span class="wf-count-pill${wf.status === 'error' ? ' error' : ''}">${countText}</span>
       `;
       itemsEl.appendChild(btn);
     });
@@ -2244,7 +2290,11 @@ function updateTopbarMeta(wf, agentCount) {
   }
   const dur = formatDuration(computeLiveDuration(wf));
   wfTitleEl.textContent = wf.task_title;
-  wfSubEl.textContent = `${agentCount} agents · ${wf.completed_steps}/${wf.total_steps} bước · ${dur}`;
+  const parts = [];
+  if (agentCount > 1) parts.push(`${agentCount} agents`);
+  parts.push(`${wf.completed_steps}/${wf.total_steps} bước`);
+  if (dur && dur !== '—') parts.push(dur);
+  wfSubEl.textContent = parts.join(' · ');
   wfStatusPillEl.textContent = statusLabel(wf.status);
   wfStatusPillEl.className = `tag-pill ${wf.status}`;
   const pct = wf.total_steps > 0 ? Math.round((wf.completed_steps / wf.total_steps) * 100) : 0;
@@ -2295,7 +2345,7 @@ function mountGraph(nodes, wfId = null) {
     const card = isExisting ? nodeEls.get(a.id) : document.createElement('div');
 
     const typeClass = isStep
-      ? ' node-step-card'
+      ? ` node-step-card${a.actionCount > 0 ? ' has-branch-port' : ''}`
       : isAction
         ? ' node-action-card'
         : isActionMore
@@ -2316,17 +2366,23 @@ function mountGraph(nodes, wfId = null) {
         return;
       }
       selectedAgentId = a.id;
-      if (isStep && a.actionCount > 0 && !stepExpandState.has(a.expandKey) && !a.isExpanded) {
-        lastMountedGraphSignature = null;
-        renderAll();
-        return;
-      }
       updateSelection();
       renderInspector(nodes, getSelectedWorkflow());
       if (appEl.classList.contains('insp-closed')) toggleInspector(true);
     };
     card.onclick = select;
-    card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } };
+    card.ondblclick = (isStep && a.actionCount > 0)
+      ? (ev) => {
+          ev.stopPropagation();
+          stepExpandState.set(a.expandKey, !a.isExpanded);
+          lastMountedGraphSignature = null;
+          renderAll();
+        }
+      : null;
+    card.onkeydown = (e) => {
+      if (e.target !== card) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
+    };
 
     let nextHtml = '';
     if (isActionMore) {
@@ -2336,7 +2392,10 @@ function mountGraph(nodes, wfId = null) {
       `;
     } else if (isAction) {
       const countBadge = a.count > 1 ? `<span class="action-count-pill">×${a.count}</span>` : '';
-      const subDetail = a.detail || a.filePath;
+      const subDetail = (a.detail && a.detail !== a.filePath && a.detail !== a.name) ? a.detail : '';
+      const detailMarkup = subDetail
+        ? `<div class="node-step" title="${escapeHtml(subDetail)}">${escapeHtml(subDetail)}</div>`
+        : '';
       nextHtml = `
         <div class="node-title-row">
           <span class="act-badge act-${escapeHtml(a.actionType)}">${escapeHtml(a.actionType)}</span>
@@ -2344,18 +2403,30 @@ function mountGraph(nodes, wfId = null) {
           <div class="status-dot"></div>
         </div>
         <div class="node-name mono" title="${escapeHtml(a.filePath)}">${escapeHtml(a.name)}</div>
-        <div class="node-step" title="${escapeHtml(subDetail)}">${escapeHtml(subDetail)}</div>
+        ${detailMarkup}
       `;
     } else {
       const actionClass = a.activeAction ? `act-${a.activeAction}` : 'act-idle';
-      const actionText = a.activeAction ? a.activeAction : 'IDLE';
-      const fileText = a.activeFile ? basename(a.activeFile) : 'Chưa truy cập file';
-      const fileClass = a.activeFile ? 'file-name mono' : 'file-name muted';
+      const actionText = a.activeAction ? a.activeAction : 'READ';
+      const showFileRow = Boolean(a.activeFile && !(isStep && a.isExpanded));
       const iconMarkup = isStep
         ? `<div class="node-icon step-num-badge">${escapeHtml(a.stepData.id)}</div>`
         : `<div class="node-icon">${ICONS[a.icon] || ICONS.layers}</div>`;
+      const toggleLabel = a.isExpanded
+        ? `Thu gọn ${a.actionCount} hoạt động`
+        : `Mở rộng ${a.actionCount} hoạt động`;
       const toggleBtnMarkup = (isStep && a.actionCount > 0)
-        ? `<button type="button" class="step-toggle-btn" title="${a.isExpanded ? 'Thu gọn hoạt động' : 'Mở rộng hoạt động'}">${a.isExpanded ? '▾' : '▸'} ${a.actionCount}</button>`
+        ? `<button type="button" class="step-toggle-btn${a.isExpanded ? ' expanded' : ''}" aria-expanded="${a.isExpanded ? 'true' : 'false'}" aria-label="${toggleLabel}" title="${toggleLabel}"><svg class="step-toggle-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg></button>`
+        : '';
+      const stepLineMarkup = a.stepTitle
+        ? `<div class="node-step" title="${escapeHtml(a.stepTitle)}">${escapeHtml(a.stepTitle)}</div>`
+        : '';
+      const fileRowMarkup = showFileRow
+        ? `
+        <div class="node-file" title="${escapeHtml(a.activeFile)}">
+          <span class="act-badge ${actionClass}">${escapeHtml(actionText)}</span>
+          <span class="file-name mono">${escapeHtml(basename(a.activeFile))}</span>
+        </div>`
         : '';
 
       nextHtml = `
@@ -2366,17 +2437,12 @@ function mountGraph(nodes, wfId = null) {
               <div class="node-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
               <div class="status-dot"></div>
             </div>
-            <div class="step-role-row">
-              <div class="node-role">${escapeHtml(a.role)}</div>
-              ${toggleBtnMarkup}
-            </div>
+            <div class="node-role">${escapeHtml(a.role)}</div>
           </div>
         </div>
-        <div class="node-step" title="${escapeHtml(a.stepTitle)}">${escapeHtml(a.stepTitle)}</div>
-        <div class="node-file" title="${escapeHtml(a.activeFile || '')}">
-          <span class="act-badge ${actionClass}">${escapeHtml(actionText)}</span>
-          <span class="${fileClass}">${escapeHtml(fileText)}</span>
-        </div>
+        ${stepLineMarkup}
+        ${fileRowMarkup}
+        ${toggleBtnMarkup}
       `;
     }
 
@@ -2429,7 +2495,9 @@ function mountGraph(nodes, wfId = null) {
     const pEl = nodeEls.get(p.id);
     const aEl = nodeEls.get(a.id);
 
-    const x1 = p.x + pEl.offsetWidth;
+    const pPort = pEl.querySelector('.step-toggle-btn');
+    const portOutset = pPort ? Math.round(pPort.offsetWidth / 2) : 0;
+    const x1 = p.x + pEl.offsetWidth + portOutset;
     const y1 = p.y + pEl.offsetHeight / 2;
     const x2 = a.x;
     const y2 = a.y + aEl.offsetHeight / 2;
@@ -2526,7 +2594,8 @@ function renderInspector(nodes, wf) {
         ? 'var(--red)'
         : 'var(--label-2)';
 
-  const visibleLogs = logScope === 'all' ? (wf.logs || []) : a.logs;
+  const allLogs = wf.logs || [];
+  const visibleLogs = logScope === 'all' ? allLogs : a.logs;
 
   const firstSectionHtml = isAction
     ? `
@@ -2544,20 +2613,17 @@ function renderInspector(nodes, wf) {
               <span class="insp-meta-key">Agent thực thi</span>
               <button type="button" class="insp-link-btn" onclick="selectNodeById('${escapeHtml(a.ownerAgent)}')">${escapeHtml(a.ownerAgent)}</button>
             </div>
-            <div class="insp-meta-row">
-              <span class="insp-meta-key">Loại thao tác</span>
-              <span class="act-badge act-${escapeHtml(a.actionType)}">${escapeHtml(a.actionType)}</span>
-            </div>
+            ${a.ts ? `
             <div class="insp-meta-row">
               <span class="insp-meta-key">Thời gian</span>
-              <span class="mono">${escapeHtml(a.ts || '—')}</span>
-            </div>
+              <span class="mono">${escapeHtml(a.ts)}</span>
+            </div>` : ''}
             ${a.count > 1 ? `
             <div class="insp-meta-row">
               <span class="insp-meta-key">Số lần ghi nhận</span>
               <span class="mono">×${a.count}</span>
             </div>` : ''}
-            <div class="insp-step-detail mono">${escapeHtml(a.filePath)}${a.detail ? `\n\n${a.detail}` : ''}</div>
+            <div class="insp-step-detail mono">${escapeHtml(a.filePath)}${a.detail && a.detail !== a.filePath ? `\n\n${escapeHtml(a.detail)}` : ''}</div>
           </div>
         </div>
       </div>
@@ -2578,12 +2644,12 @@ function renderInspector(nodes, wf) {
               <span class="insp-meta-key">Thời gian</span>
               <span class="mono" data-live-step-dur="${escapeHtml(a.stepData.id)}">${escapeHtml(formatDuration(computeLiveDuration(a.stepData)))}</span>
             </div>
-            ${a.activeFile ? `
+            ${a.activeFile && !a.files.length ? `
             <div class="insp-meta-row">
               <span class="insp-meta-key">File đang xử lý</span>
               <span class="mono" style="color:var(--label-1)">${escapeHtml(basename(a.activeFile))}</span>
             </div>` : ''}
-            <div class="insp-step-detail">${escapeHtml(a.detail || a.stepTitle)}</div>
+            ${a.detail ? `<div class="insp-step-detail">${escapeHtml(a.detail)}</div>` : ''}
           </div>
         </div>
       </div>
@@ -2610,33 +2676,29 @@ function renderInspector(nodes, wf) {
       </div>
     `;
 
-  const filesHtml = a.files.length
-    ? a.files.map(f => `
-        <div class="file-item">
-          <div class="file-item-top">
-            <span class="act-badge act-${escapeHtml(f.action)}">${escapeHtml(f.action)}</span>
-            <span class="mono" style="color:var(--label-3);font-size:11px">${escapeHtml(f.ts || '')}</span>
-          </div>
-          <div class="file-path mono">${escapeHtml(f.file_path)}</div>
-          ${f.detail ? `<div class="file-detail">${escapeHtml(f.detail)}</div>` : ''}
-        </div>
-      `).join('')
-    : '<div class="grouped-empty">Chưa có hoạt động đọc/sửa file nào.</div>';
-
-  const logsHtml = visibleLogs.length
-    ? [...visibleLogs].reverse().map(l => `
-        <div class="log-line mono">[${escapeHtml(l.ts)}] ${escapeHtml(l.agent ? l.agent + ': ' : '')}${escapeHtml(l.message)}</div>
-      `).join('')
-    : '<div class="grouped-empty">Chưa có log nào.</div>';
-
-  bodyEl.innerHTML = `
-    ${firstSectionHtml}
+  const filesSectionHtml = (!isAction && a.files.length)
+    ? `
     <div>
       <div class="insp-block-head">
         <div class="insp-block-title">File đang đọc / sửa (${a.files.length})</div>
       </div>
-      <div class="grouped-list">${filesHtml}</div>
-    </div>
+      <div class="grouped-list">${
+        a.files.map(f => `
+          <div class="file-item">
+            <div class="file-item-top">
+              <span class="act-badge act-${escapeHtml(f.action)}">${escapeHtml(f.action)}</span>
+              ${f.ts ? `<span class="mono" style="color:var(--label-3);font-size:11px">${escapeHtml(f.ts)}</span>` : ''}
+            </div>
+            <div class="file-path mono">${escapeHtml(f.file_path)}</div>
+            ${f.detail && f.detail !== f.file_path ? `<div class="file-detail">${escapeHtml(f.detail)}</div>` : ''}
+          </div>
+        `).join('')
+      }</div>
+    </div>`
+    : '';
+
+  const logsSectionHtml = allLogs.length
+    ? `
     <div>
       <div class="insp-block-head">
         <div class="insp-block-title">Logs (${visibleLogs.length})</div>
@@ -2645,8 +2707,20 @@ function renderInspector(nodes, wf) {
           <button type="button" class="seg-btn${logScope === 'all' ? ' active' : ''}" onclick="setLogScope('all')">Tất cả</button>
         </div>
       </div>
-      <div class="grouped-list">${logsHtml}</div>
-    </div>
+      <div class="grouped-list">${
+        visibleLogs.length
+          ? [...visibleLogs].reverse().map(l => `
+              <div class="log-line mono">[${escapeHtml(l.ts)}] ${escapeHtml(l.agent ? l.agent + ': ' : '')}${escapeHtml(l.message)}</div>
+            `).join('')
+          : '<div class="grouped-empty">Agent này chưa có log riêng.</div>'
+      }</div>
+    </div>`
+    : '';
+
+  bodyEl.innerHTML = `
+    ${firstSectionHtml}
+    ${filesSectionHtml}
+    ${logsSectionHtml}
   `;
 }
 

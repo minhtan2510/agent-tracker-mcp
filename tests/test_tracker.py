@@ -189,6 +189,14 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertIn("toggleLeftPanel", html)
         self.assertIn("toggleRightPanel", html)
         self.assertIn("(max-width: 899px)", html)
+        self.assertIn("wf-count-pill", html)
+        self.assertIn("filesSectionHtml", html)
+        self.assertIn("logsSectionHtml", html)
+        self.assertIn("has-branch-port", html)
+        self.assertIn("step-toggle-chevron", html)
+        self.assertNotIn("step-handle-count", html)
+        self.assertNotIn("Chưa truy cập file", html)
+        self.assertNotIn("Đang chờ thực hiện...", html)
 
     def test_conversation_grouping_metadata_and_runtime_fallback(self) -> None:
         store = WorkflowStore()
@@ -564,6 +572,7 @@ class InstallerTests(unittest.TestCase):
             self.assertIn(RULES_START_MARKER, content)
             self.assertIn(RULES_END_MARKER, content)
             self.assertIn("init_workflow(t, st, ag?)", content)
+            self.assertIn('update_step(i=1, s="running"', content)
 
             # 2. Append to existing custom rules and create .bak backup.
             rules_path.write_text("# My Personal Rules\n- Always reply concisely.\n", encoding="utf-8")
