@@ -692,6 +692,14 @@
   .node-card.selected {
     box-shadow: 0 0 0 2px rgba(245, 245, 247, 0.85), 0 16px 36px rgba(0, 0, 0, 0.52) !important;
   }
+  .node-card:focus-visible,
+  .step-head:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .step-head:focus-visible {
+    border-radius: 8px;
+  }
 
   /* Agent Pod Family: Main Agent (280px Blue) & Subagent (256px Cyan) */
   .node-card.node-agent-pod {
@@ -1127,6 +1135,11 @@
   }
   .step-row.clickable { cursor: pointer; transition: background 0.15s ease; }
   .step-row.clickable:hover { background: rgba(255, 255, 255, 0.04); }
+  .step-row.clickable:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    background: rgba(255, 255, 255, 0.05);
+  }
   .step-file-slot {
     overflow: hidden;
     max-height: 36px;
@@ -2076,7 +2089,7 @@ function buildAgentGraph(wf) {
         const actStatus = isLiveLatest
           ? 'running'
           : (s.status === 'error' && idx === 0 ? 'error' : 'done');
-        const actNodeId = `act-${s.id}-${idx}-${actItem.id}`;
+        const actNodeId = `act-${s.id}-${actItem.id}`;
         const actNode = {
           id: actNodeId,
           nodeType: 'action',
@@ -3462,7 +3475,10 @@ function mountGraph(nodes, wfId = null) {
       sp.exiting = true;
       el.classList.remove('selected', 'node-entering');
       el.classList.add('node-exiting');
-      el.setAttribute('aria-selected', 'false');
+      const exitTrigger = el.classList.contains('node-step-card')
+        ? el.querySelector('.step-head[role="button"]')
+        : el;
+      if (exitTrigger) exitTrigger.setAttribute('aria-pressed', 'false');
       const isActExit = sp.meta && (sp.meta.nodeType === 'action' || sp.meta.nodeType === 'action-more');
       sp.ts = isActExit ? 0.94 : 0.88;
       sp.to = 0;
@@ -3518,9 +3534,16 @@ function mountGraph(nodes, wfId = null) {
     card.style.transformOrigin = (isAction || isActionMore)
       ? (a.side === 'left' ? 'right center' : 'left center')
       : '';
-    card.setAttribute('role', 'button');
-    card.setAttribute('tabindex', '0');
-    card.setAttribute('aria-selected', a.id === selectedAgentId ? 'true' : 'false');
+    const displayLabel = a.displayName || a.name;
+    const isSelected = a.id === selectedAgentId;
+    const stepDurLabel = isStep ? formatDuration(computeLiveDuration(a.stepData)) : '';
+    const cardAriaLabel = isAction
+      ? `${a.actionType} ${a.name}, ${statusLabel(a.status)}`
+      : isActionMore
+        ? `${a.name}, ${a.detail}`
+        : isStep
+          ? `Bước ${String(a.stepData.id).padStart(2, '0')}: ${displayLabel}, ${statusLabel(a.status)}${stepDurLabel && stepDurLabel !== '—' ? ', ' + stepDurLabel : ''}`
+          : `${displayLabel}, ${a.role}, ${statusLabel(a.status)}`;
 
     const select = () => {
       selectNodeById(isActionMore ? a.parentStepId : a.id);
@@ -3534,10 +3557,18 @@ function mountGraph(nodes, wfId = null) {
           renderAll();
         }
       : null;
-    card.onkeydown = (e) => {
-      if (e.target !== card) return;
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
-    };
+    if (isStep) {
+      card.onkeydown = null;
+    } else {
+      card.setAttribute('role', 'button');
+      card.setAttribute('tabindex', '0');
+      card.setAttribute('aria-label', cardAriaLabel);
+      card.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      card.onkeydown = (e) => {
+        if (e.target !== card) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
+      };
+    }
 
     const toggleLabel = a.isExpanded
       ? `Thu gọn ${a.actionCount} hoạt động`
@@ -3583,14 +3614,12 @@ function mountGraph(nodes, wfId = null) {
         ? (fileInnerMarkup ? `<div class="step-file-slot">${fileInnerMarkup}</div>` : '')
         : fileInnerMarkup;
 
-      const displayLabel = a.displayName || a.name;
       if (isStep) {
-        const stepDur = formatDuration(computeLiveDuration(a.stepData));
-        const durPrefix = stepDur && stepDur !== '—' ? `${stepDur} · ` : '';
+        const durPrefix = stepDurLabel && stepDurLabel !== '—' ? `${stepDurLabel} · ` : '';
         const statusStr = statusLabel(a.status);
         baseHtml = `
         <span class="step-trace-ring" aria-hidden="true"></span>
-        <div class="step-head">
+        <div class="step-head" role="button" tabindex="0">
           <div class="step-num-box mono">${escapeHtml(String(a.stepData.id).padStart(2, '0'))}</div>
           <div class="node-title-wrap">
             <div class="node-title-row">
@@ -3627,6 +3656,19 @@ function mountGraph(nodes, wfId = null) {
 
     let slotJustToggled = false;
     if (isStep) {
+      const stepHead = card.querySelector('.step-head[role="button"]');
+      if (stepHead) {
+        stepHead.setAttribute('aria-label', cardAriaLabel);
+        stepHead.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+        stepHead.onkeydown = (e) => {
+          if (e.target !== stepHead) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            select();
+          }
+        };
+      }
       const slotEl = card.querySelector('.step-file-slot');
       if (slotEl) {
         const prevCollapsed = slotEl.classList.contains('collapsed');
@@ -3897,7 +3939,12 @@ function updateSelection() {
   nodeEls.forEach((el, id) => {
     const isSel = id === selectedAgentId;
     el.classList.toggle('selected', isSel);
-    el.setAttribute('aria-selected', isSel ? 'true' : 'false');
+    const pressTarget = el.classList.contains('node-step-card')
+      ? el.querySelector('.step-head[role="button"]')
+      : el;
+    if (pressTarget) {
+      pressTarget.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+    }
   });
 }
 
@@ -3913,8 +3960,9 @@ function clearCardSelection() {
   if (isRightOpen) {
     setRightPanelOpen(false, { recenter: false });
   }
-  if (document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('node-card')) {
-    document.activeElement.blur();
+  const active = document.activeElement;
+  if (active && ((active.classList && active.classList.contains('node-card')) || (active.closest && active.closest('.node-card')))) {
+    active.blur();
   }
 }
 
@@ -3954,6 +4002,14 @@ function setupInspectorEvents() {
   bodyEl.addEventListener('click', (e) => {
     const target = e.target.closest('[data-select-node]');
     if (!target) return;
+    const nodeId = target.getAttribute('data-select-node');
+    if (nodeId) selectNodeById(nodeId);
+  });
+  bodyEl.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const target = e.target.closest('[data-select-node]');
+    if (!target || target.tagName === 'BUTTON' || target.tagName === 'A') return;
+    e.preventDefault();
     const nodeId = target.getAttribute('data-select-node');
     if (nodeId) selectNodeById(nodeId);
   });
@@ -4076,7 +4132,7 @@ function renderInspector(nodes, wf) {
         <div class="grouped-list">${
           a.steps.length
             ? a.steps.map(s => `
-                <div class="step-row clickable status-${escapeHtml(s.status)}" data-select-node="step-${escapeHtml(s.id)}">
+                <div class="step-row clickable status-${escapeHtml(s.status)}" role="button" tabindex="0" aria-label="Bước ${escapeHtml(String(s.id).padStart(2, '0'))}: ${escapeHtml(s.title)}, ${escapeHtml(statusLabel(s.status))}" data-select-node="step-${escapeHtml(s.id)}">
                   <div class="step-num-box mono">${escapeHtml(String(s.id).padStart(2, '0'))}</div>
                   <div class="step-title">
                     <div>${escapeHtml(s.title)}</div>

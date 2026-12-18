@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import queue
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -15,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from agent_tracker_mcp.state import DEFAULT_AGENT_NAME, WorkflowStore
 
@@ -70,10 +72,19 @@ def get_dashboard_url() -> str:
 
 
 class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
-    """ThreadingHTTPServer configured for fast restart and non-blocking daemon threads."""
+    """ThreadingHTTPServer configured for fast POSIX restart and exclusive Windows bind."""
 
-    allow_reuse_address = True
+    allow_reuse_address = os.name != "nt"
     daemon_threads = True
+
+    def server_bind(self) -> None:
+        """Enforce exclusive address binding on Windows to prevent dual-Hub split-brain."""
+        if os.name == "nt":
+            self.allow_reuse_address = False
+            exclusive_opt = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if exclusive_opt is not None:
+                self.socket.setsockopt(socket.SOL_SOCKET, exclusive_opt, 1)
+        super().server_bind()
 
 
 class TrackerRuntime:
@@ -100,6 +111,7 @@ class TrackerRuntime:
         self.session_id = f"sess-{uuid.uuid4().hex[:8]}"
         self._lifecycle_lock = threading.Lock()
         self._clients_lock = threading.Lock()
+        self._broadcast_lock = threading.Lock()
         self._update_lock = threading.Lock()
         self._rpc_lock = threading.Lock()
         self._rpc_conn: http.client.HTTPConnection | None = None
@@ -208,17 +220,9 @@ class TrackerRuntime:
             daemon=True,
         ).start()
 
-    def broadcast_state(self, workflow_id: str | None = None, *, delta: bool = False) -> None:
-        """Push the latest workflow snapshot or single-workflow delta to SSE clients."""
-        with self._clients_lock:
-            if not self._sse_clients:
-                return
-            clients = list(self._sse_clients)
-        payload = (
-            self.store.get_workflow_delta_json(workflow_id)
-            if delta
-            else self.store.get_snapshot_json()
-        )
+    @staticmethod
+    def _enqueue_sse_payload(clients: list[queue.Queue[str | None]], payload: str) -> None:
+        """Push one serialized SSE frame into connected client queues in FIFO order."""
         for client_q in clients:
             try:
                 client_q.put_nowait(payload)
@@ -229,6 +233,62 @@ class TrackerRuntime:
                     client_q.put_nowait(payload)
                 except (queue.Empty, queue.Full):
                     pass
+
+    def _allowed_hosts(self) -> set[str]:
+        """Return lowercase hostnames permitted in POST Host/Origin security checks."""
+        hosts = {"127.0.0.1", "localhost", "::1", self.display_host.lower()}
+        host_lower = self.host.lower()
+        if host_lower and host_lower != "0.0.0.0":
+            hosts.add(host_lower)
+        return hosts
+
+    def _is_allowed_host_header(self, raw_host: str) -> bool:
+        """Validate an HTTP Host header against local loopback/display hosts and Hub port."""
+        if not raw_host or "/" in raw_host or "@" in raw_host:
+            return False
+        try:
+            parsed = urlsplit(f"http://{raw_host}")
+            hostname = parsed.hostname
+            port = parsed.port
+        except ValueError:
+            return False
+        if not hostname or hostname.lower() not in self._allowed_hosts():
+            return False
+        if port is not None and port != self.port:
+            return False
+        return True
+
+    def _is_allowed_origin_header(self, raw_origin: str) -> bool:
+        """Validate a browser Origin header against local dashboard origins and Hub port."""
+        if not raw_origin or raw_origin.lower() == "null":
+            return False
+        try:
+            parsed = urlsplit(raw_origin)
+            hostname = parsed.hostname
+            port = parsed.port
+        except ValueError:
+            return False
+        if parsed.scheme not in ("http", "https") or not hostname:
+            return False
+        if hostname.lower() not in self._allowed_hosts():
+            return False
+        expected_default = 443 if parsed.scheme == "https" else 80
+        effective_port = port if port is not None else expected_default
+        return effective_port == self.port
+
+    def broadcast_state(self, workflow_id: str | None = None, *, delta: bool = False) -> None:
+        """Serialize and enqueue workflow state to SSE clients in strict order."""
+        with self._broadcast_lock:
+            with self._clients_lock:
+                if not self._sse_clients:
+                    return
+                clients = list(self._sse_clients)
+            payload = (
+                self.store.get_workflow_delta_json(workflow_id)
+                if delta
+                else self.store.get_snapshot_json()
+            )
+            self._enqueue_sse_payload(clients, payload)
 
     @staticmethod
     def _pick(params: dict[str, Any], *keys: str, default: Any = None) -> Any:
@@ -365,10 +425,11 @@ class TrackerRuntime:
                     self.end_headers()
 
                     client_q: queue.Queue[str | None] = queue.Queue(maxsize=64)
-                    with runtime._clients_lock:
-                        runtime._sse_clients.append(client_q)
-                    try:
+                    with runtime._broadcast_lock:
+                        with runtime._clients_lock:
+                            runtime._sse_clients.append(client_q)
                         initial = runtime.store.get_snapshot_json()
+                    try:
                         self.wfile.write(f"data: {initial}\n\n".encode("utf-8"))
                         self.wfile.flush()
 
@@ -397,6 +458,26 @@ class TrackerRuntime:
                 path = self.path.split("?", 1)[0]
                 if path not in ("/api/rpc", "/api/activity"):
                     self._send_json(404, {"ok": False, "error": "Not found"})
+                    return
+
+                raw_host = (self.headers.get("Host") or "").strip()
+                if not runtime._is_allowed_host_header(raw_host):
+                    self._send_json(403, {"ok": False, "error": "Forbidden Host header"})
+                    return
+
+                sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                if sec_fetch_site == "cross-site":
+                    self._send_json(403, {"ok": False, "error": "Forbidden cross-site request"})
+                    return
+
+                raw_origin = self.headers.get("Origin")
+                if raw_origin is not None and not runtime._is_allowed_origin_header(raw_origin.strip()):
+                    self._send_json(403, {"ok": False, "error": "Forbidden Origin header"})
+                    return
+
+                raw_ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                if raw_ctype != "application/json":
+                    self._send_json(415, {"ok": False, "error": "Content-Type must be application/json"})
                     return
 
                 try:

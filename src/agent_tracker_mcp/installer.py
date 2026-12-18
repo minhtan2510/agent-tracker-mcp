@@ -82,7 +82,8 @@ def build_server_entry(local: bool = False, repo_url: str = DEFAULT_REPO_URL) ->
     """Build the mcpServers['agent-tracker'] entry."""
     if local:
         exe_name = "agent-tracker-mcp.exe" if platform.system() == "Windows" else "agent-tracker-mcp"
-        venv_candidate = Path(sys.executable).resolve().parent / exe_name
+        # Keep the virtualenv symlink directory intact (do not resolve sys.executable to system Python).
+        venv_candidate = Path(os.path.abspath(sys.executable)).parent / exe_name
         command = str(venv_candidate) if venv_candidate.exists() else (shutil.which("agent-tracker-mcp") or "agent-tracker-mcp")
         return {"command": command}
 

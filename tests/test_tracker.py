@@ -5,10 +5,13 @@ from __future__ import annotations
 import io
 import json
 import os
+import queue
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -27,7 +30,7 @@ from agent_tracker_mcp.installer import (
     install_ui_launcher,
     main as installer_main,
 )
-from agent_tracker_mcp.server import MAX_POST_BODY_BYTES, TrackerRuntime
+from agent_tracker_mcp.server import MAX_POST_BODY_BYTES, TrackerRuntime, _ReusableThreadingHTTPServer
 from agent_tracker_mcp.state import WorkflowStore
 
 
@@ -699,6 +702,104 @@ class TrackerRuntimeTests(unittest.TestCase):
         finally:
             hub.shutdown()
 
+    def test_post_rejects_csrf_origin_host_and_non_json_content_type(self) -> None:
+        hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        try:
+            self.assertTrue(hub.start())
+            payload = json.dumps({"action": "get_snapshot", "params": {}}).encode("utf-8")
+
+            cases = [
+                ({"Content-Type": "text/plain"}, 415),
+                ({"Content-Type": "application/json", "Origin": "https://evil.example"}, 403),
+                ({"Content-Type": "application/json", "Origin": "http://localhost:3000"}, 403),
+                ({"Content-Type": "application/json", "Origin": "null"}, 403),
+                ({"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}, 403),
+                ({"Content-Type": "application/json", "Host": f"evil.example:{hub.port}"}, 403),
+            ]
+            for headers, expected_status in cases:
+                req = urllib.request.Request(
+                    f"{hub._internal_url}/api/rpc",
+                    data=payload,
+                    headers=headers,
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=3.0)
+                self.assertEqual(ctx.exception.code, expected_status, f"Expected {expected_status} for headers={headers}")
+                ctx.exception.close()
+
+            allowed_req = urllib.request.Request(
+                f"{hub._internal_url}/api/rpc",
+                data=payload,
+                headers={
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Origin": f"http://agent-tracker.localhost:{hub.port}",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(allowed_req, timeout=3.0) as resp:
+                self.assertEqual(resp.status, 200)
+                data = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(data["ok"])
+        finally:
+            hub.shutdown()
+
+    def test_broadcast_state_serializes_and_enqueues_in_order(self) -> None:
+        hub = TrackerRuntime(host="127.0.0.1", port=0)
+        client_q: queue.Queue[str | None] = queue.Queue(maxsize=16)
+        with hub._clients_lock:
+            hub._sse_clients.append(client_q)
+
+        wf_id, _ = hub.store.init_workflow("Order test", ["Step 1"])
+        hub.store.update_step(wf_id, 1, "running", "v1")
+
+        orig_enqueue = TrackerRuntime._enqueue_sse_payload
+        first_enqueue_entered = threading.Event()
+        release_first_enqueue = threading.Event()
+        call_count = 0
+
+        def slow_first_enqueue(clients, payload):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                first_enqueue_entered.set()
+                release_first_enqueue.wait(timeout=2.0)
+            orig_enqueue(clients, payload)
+
+        with mock.patch.object(TrackerRuntime, "_enqueue_sse_payload", side_effect=slow_first_enqueue):
+            t1 = threading.Thread(target=lambda: hub.broadcast_state(wf_id, delta=True))
+            t1.start()
+            self.assertTrue(first_enqueue_entered.wait(timeout=2.0))
+
+            hub.store.update_step(wf_id, 1, "done", "v2")
+            t2 = threading.Thread(target=lambda: hub.broadcast_state(wf_id, delta=True))
+            t2.start()
+            time.sleep(0.05)
+            release_first_enqueue.set()
+            t1.join(timeout=2.0)
+            t2.join(timeout=2.0)
+
+        frame1 = json.loads(client_q.get_nowait())
+        frame2 = json.loads(client_q.get_nowait())
+        self.assertEqual(frame1["workflow"]["steps"][0]["detail"], "v1")
+        self.assertEqual(frame2["workflow"]["steps"][0]["detail"], "v2")
+
+    def test_windows_server_bind_disables_reuse_and_sets_exclusive_opt(self) -> None:
+        mock_sock = mock.MagicMock()
+        mock_server = _ReusableThreadingHTTPServer.__new__(_ReusableThreadingHTTPServer)
+        mock_server.allow_reuse_address = True
+        mock_server.socket = mock_sock
+
+        with (
+            mock.patch("agent_tracker_mcp.server.os.name", "nt"),
+            mock.patch.object(socket, "SO_EXCLUSIVEADDRUSE", 0xFFFFFFFC, create=True),
+            mock.patch("agent_tracker_mcp.server.ThreadingHTTPServer.server_bind", autospec=True) as super_bind,
+        ):
+            mock_server.server_bind()
+            self.assertFalse(mock_server.allow_reuse_address)
+            mock_sock.setsockopt.assert_called_once_with(socket.SOL_SOCKET, 0xFFFFFFFC, 1)
+            super_bind.assert_called_once_with(mock_server)
+
     def test_keepalive_rpc_connection_reuse_and_stale_recovery(self) -> None:
         hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
         client = None
@@ -751,8 +852,11 @@ const scriptSrc = fs.readFileSync(process.argv[1], 'utf8');
 
 function makeEl(id = '') {
   const cls = new Set();
-  return {
+  const attrs = new Map();
+  let htmlVal = '';
+  const el = {
     id,
+    tagName: 'DIV',
     style: {},
     dataset: {},
     children: [],
@@ -763,7 +867,13 @@ function makeEl(id = '') {
     offsetWidth: 248,
     offsetHeight: 120,
     textContent: '',
-    innerHTML: '',
+    get className() { return Array.from(cls).join(' '); },
+    set className(v) {
+      cls.clear();
+      String(v || '').split(/\s+/).filter(Boolean).forEach(x => cls.add(x));
+    },
+    get innerHTML() { return htmlVal; },
+    set innerHTML(v) { htmlVal = String(v); },
     hidden: false,
     classList: {
       add: (...a) => a.forEach(x => cls.add(x)),
@@ -774,16 +884,27 @@ function makeEl(id = '') {
       },
       contains: (x) => cls.has(x),
     },
-    setAttribute: () => {},
-    getAttribute: () => null,
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    removeAttribute: (k) => attrs.delete(k),
     appendChild: () => {},
+    insertBefore: () => {},
     remove: () => {},
+    focus: () => {},
+    blur: () => {},
     addEventListener: () => {},
-    querySelector: () => null,
+    querySelector: (sel) => {
+      if (sel === '.step-head[role="button"]' && htmlVal.includes('class="step-head" role="button"')) {
+        if (!el._stepHeadEl) el._stepHeadEl = makeEl();
+        return el._stepHeadEl;
+      }
+      return null;
+    },
     querySelectorAll: () => [],
     closest: () => null,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 1200, height: 800 }),
   };
+  return el;
 }
 
 const elCache = new Map();
@@ -837,7 +958,7 @@ const sandbox = {
 };
 sandbox.window = sandbox;
 
-vm.runInNewContext(scriptSrc, sandbox);
+vm.runInNewContext(scriptSrc + '\nthis.__getNodeEls = () => nodeEls;\nthis.__getInspBody = () => document.getElementById("insp-body");', sandbox);
 
 const wf = {
   id: 'wf-1',
@@ -909,6 +1030,48 @@ sandbox.applySnapshotPayload({
 const sideSig2 = sandbox.computeSidebarSignature([updatedWf1, oldWf], 'wf-1');
 assert.strictEqual(sideSig2, sideSig1, 'sidebar signature must ignore log/timestamp updates');
 assert.strictEqual(sandbox.getSelectedWorkflow().logs.length, updatedWf1.logs.length, 'workflow_delta must update selected workflow in place');
+
+// FE-01: Action node IDs stay stable (no array idx) when new activities arrive.
+const wfAct = {
+  id: 'wf-act',
+  status: 'running',
+  default_agent: 'Main Agent',
+  client_name: 'antigravity',
+  agents: { 'Main Agent': { name: 'Main Agent', parent: null, status: 'running' } },
+  steps: [{ id: 1, agent: 'Main Agent', title: 'S1', status: 'running' }],
+  file_activities: [
+    { id: 'act-1', ts: '10:00:00', agent: 'Main Agent', parent_agent: '', step_id: 1, action: 'read', file_path: 'a.py', detail: 'First' }
+  ],
+  logs: [],
+};
+const nodesBefore = sandbox.buildAgentGraph(wfAct);
+const act1Before = nodesBefore.find(n => n.filePath === 'a.py');
+assert.strictEqual(act1Before.id, 'act-1-act-1');
+sandbox.mountGraph(nodesBefore, 'wf-act');
+const act1ElBefore = sandbox.__getNodeEls().get('act-1-act-1');
+assert.ok(act1ElBefore, 'mounted action card must exist in nodeEls');
+
+wfAct.file_activities.push({ id: 'act-2', ts: '10:00:01', agent: 'Main Agent', parent_agent: '', step_id: 1, action: 'edit', file_path: 'b.py', detail: 'Second' });
+const nodesAfter = sandbox.buildAgentGraph(wfAct);
+const act1After = nodesAfter.find(n => n.filePath === 'a.py');
+const act2After = nodesAfter.find(n => n.filePath === 'b.py');
+assert.strictEqual(act1After.id, 'act-1-act-1', 'existing action node ID must not shift on newer activity');
+assert.strictEqual(act2After.id, 'act-1-act-2');
+sandbox.mountGraph(nodesAfter, 'wf-act');
+assert.strictEqual(sandbox.__getNodeEls().get('act-1-act-1'), act1ElBefore, 'DOM node for existing action card must be reused');
+
+// FE-02: Step cards do not nest <button> inside role="button"; pods have aria-label; inspector rows are keyboard-accessible.
+const rootEl = sandbox.__getNodeEls().get('Main Agent');
+const stepEl = sandbox.__getNodeEls().get('step-1');
+assert.strictEqual(rootEl.getAttribute('role'), 'button');
+assert.ok(rootEl.getAttribute('aria-label'), 'agent pod must have descriptive aria-label');
+assert.strictEqual(stepEl.getAttribute('role'), null, 'node-step-card must not wrap button in outer role=button');
+assert.strictEqual(stepEl.getAttribute('tabindex'), null);
+assert.ok(stepEl._stepHeadEl, 'step-head must act as accessible sibling button trigger');
+assert.ok(stepEl._stepHeadEl.getAttribute('aria-label'), 'step-head must have descriptive aria-label');
+
+sandbox.renderInspector(nodesAfter, wfAct);
+assert.ok(getById('insp-body').innerHTML.includes('class="step-row clickable status-running" role="button" tabindex="0"'));
 """
         with tempfile.TemporaryDirectory() as tmpdir:
             js_path = Path(tmpdir) / "dashboard_extracted.js"
@@ -1066,6 +1229,30 @@ class InstallerTests(unittest.TestCase):
             self.assertTrue(rules_path.exists())
             self.assertIn(RULES_START_MARKER, rules_path.read_text(encoding="utf-8"))
             self.assertIn("[OK] Antigravity Rules", buf.getvalue())
+
+    def test_build_server_entry_local_preserves_symlinked_venv_bin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            real_bin = root / "sys_bin"
+            venv_bin = root / ".venv" / "bin"
+            real_bin.mkdir(parents=True)
+            venv_bin.mkdir(parents=True)
+
+            real_python = real_bin / "python3.14"
+            real_python.write_text("", encoding="utf-8")
+            venv_python = venv_bin / "python"
+            try:
+                venv_python.symlink_to(real_python)
+            except OSError:
+                self.skipTest("Symlinks are not permitted in this environment")
+
+            exe_name = "agent-tracker-mcp.exe" if os.name == "nt" else "agent-tracker-mcp"
+            venv_exe = venv_bin / exe_name
+            venv_exe.write_text("", encoding="utf-8")
+
+            with mock.patch("agent_tracker_mcp.installer.sys.executable", str(venv_python)):
+                entry = build_server_entry(local=True)
+            self.assertEqual(entry["command"], str(venv_exe))
 
 
 if __name__ == "__main__":
