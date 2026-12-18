@@ -1849,5 +1849,113 @@ class ChromeHeadlessDomTests(unittest.TestCase):
             runtime.shutdown()
 
 
+class SwarmAndSubagentWorkflowTests(unittest.TestCase):
+    """Tests for subagent/swarm improvements (A.2 running guard, B.1 wf/pa, C rules)."""
+
+    def test_add_step_parent_agent_and_atomic_agent_cap(self) -> None:
+        store = WorkflowStore(max_agents_per_workflow=3)
+        wf_id, _ = store.init_workflow("Hierarchy WF", ["Plan"])
+
+        step2 = store.add_step(
+            wf_id,
+            "Delegate leaf work",
+            agent_name="Leaf Worker",
+            parent_agent="Lead Agent",
+        )
+        self.assertEqual(step2["id"], 2)
+        state = store.get_workflow_state(wf_id)
+        self.assertIsNotNone(state)
+        self.assertEqual(state["agents"]["Leaf Worker"]["parent"], "Lead Agent")
+        self.assertIsNone(state["agents"]["Lead Agent"]["parent"])
+
+        # Adding a 4th distinct agent must raise before mutating steps.
+        with self.assertRaises(ValueError):
+            store.add_step(wf_id, "Overflow step", agent_name="Extra Agent", parent_agent="Lead Agent")
+
+        after_fail = store.get_workflow_state(wf_id)
+        self.assertIsNotNone(after_fail)
+        self.assertEqual(len(after_fail["steps"]), 2)
+        self.assertNotIn("Extra Agent", after_fail["agents"])
+
+    def test_report_file_activity_only_promotes_pending_when_workflow_running(self) -> None:
+        store = WorkflowStore()
+        wf_id, _ = store.init_workflow("Activity Guard", ["Run"])
+
+        store.report_file_activity(wf_id, "ActiveWorker", "read", "src/a.py", parent_agent="Main Agent")
+        running_state = store.get_workflow_state(wf_id)
+        self.assertIsNotNone(running_state)
+        self.assertEqual(running_state["agents"]["ActiveWorker"]["status"], "running")
+
+        store.finish_workflow(wf_id, status="done")
+        store.report_file_activity(wf_id, "LateWorker", "read", "src/b.py", parent_agent="Main Agent")
+        finished_state = store.get_workflow_state(wf_id)
+        self.assertIsNotNone(finished_state)
+        self.assertEqual(finished_state["agents"]["LateWorker"]["status"], "pending")
+
+    def test_mcp_mutation_tools_explicit_wf_and_add_step_pa(self) -> None:
+        import agent_tracker_mcp as mcp_mod
+
+        prev_runtime = mcp_mod.runtime
+        prev_started = mcp_mod._runtime_started
+        prev_wf_id = mcp_mod._current_workflow_id
+        prev_announced = mcp_mod._url_announced
+        test_rt = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        try:
+            self.assertTrue(test_rt.start())
+            mcp_mod.runtime = test_rt
+            mcp_mod._runtime_started = True
+            mcp_mod._current_workflow_id = None
+            mcp_mod._url_announced = False
+
+            wf1_out = mcp_mod.init_workflow("Coordinator WF", ["Coordinate"])
+            wf1 = wf1_out.split()[1]
+            wf2_out = mcp_mod.init_workflow("Secondary WF", ["Standby"])
+            wf2 = wf2_out.split()[1]
+
+            self.assertEqual(
+                mcp_mod.add_step("Inspect worker", ag="Worker A", pa="Main Agent", wf=wf1),
+                "ok #2",
+            )
+            self.assertEqual(
+                mcp_mod.update_step(2, "running", d="Working isolated", ag="Worker A", pa="Main Agent", wf=wf1),
+                "ok",
+            )
+            self.assertEqual(
+                mcp_mod.report_file_activity("Worker A", "edit", "src/mod.py", d="Updated", pa="Main Agent", i=2, wf=wf1),
+                "ok",
+            )
+            self.assertEqual(
+                mcp_mod.log_event("Worker A synced", lv="info", ag="Worker A", wf=wf1),
+                "ok",
+            )
+
+            wf1_state = json.loads(mcp_mod.get_workflow_state(wf=wf1))
+            wf2_state = json.loads(mcp_mod.get_workflow_state(wf=wf2))
+
+            self.assertEqual(len(wf1_state["steps"]), 2)
+            self.assertEqual(wf1_state["steps"][1]["agent"], "Worker A")
+            self.assertEqual(wf1_state["steps"][1]["status"], "running")
+            self.assertEqual(wf1_state["agents"]["Worker A"]["parent"], "Main Agent")
+            self.assertEqual(len(wf1_state["file_activities"]), 1)
+            self.assertEqual(wf1_state["file_activities"][0]["file_path"], "src/mod.py")
+            self.assertTrue(any(item["message"] == "Worker A synced" for item in wf1_state["logs"]))
+
+            self.assertEqual(len(wf2_state["steps"]), 1)
+            self.assertEqual(len(wf2_state["file_activities"]), 0)
+            self.assertNotIn("Worker A", wf2_state["agents"])
+        finally:
+            test_rt.shutdown()
+            mcp_mod.runtime = prev_runtime
+            mcp_mod._runtime_started = prev_started
+            mcp_mod._current_workflow_id = prev_wf_id
+            mcp_mod._url_announced = prev_announced
+
+    def test_rules_block_documents_swarm_wf_and_pa(self) -> None:
+        self.assertIn("add_step(t, ag?, after?, pa?, wf?)", AGENT_TRACKER_RULES_BLOCK)
+        self.assertIn("update_step(i, s, d?, ag?, f?, a?, pa?, wf?)", AGENT_TRACKER_RULES_BLOCK)
+        self.assertIn("invoke_subagent", AGENT_TRACKER_RULES_BLOCK)
+        self.assertIn("/swarm", AGENT_TRACKER_RULES_BLOCK)
+
+
 if __name__ == "__main__":
     unittest.main()

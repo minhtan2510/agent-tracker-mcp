@@ -42,10 +42,10 @@ When the `agent-tracker` MCP server is available, track progress for execution a
 
 ### Workflow
 1. **Start**: Call `init_workflow(t, st, ag?)` before the first action (`t`=task title, `st`=list of step titles, `ag`=default agent, default `"Main Agent"`), then immediately call `update_step(i=1, s="running", ...)` for step 1.
-2. **Track steps**: Call `update_step(i, s, d?, ag?, f?, a?, pa?)` with 1-based step index `i` and status `s` (`pending|running|done|error|skipped`). Setting a step to `"running"` auto-completes prior `"running"` and `"pending"` steps for the active/default agent — mark unused earlier steps `"skipped"` before advancing if needed.
-3. **File/research ops (Balanced)**: Pass the step's primary file/query via `f` and action `a` (`read|edit|write|search|research|delete`) directly in `update_step`. Call `report_file_activity(ag, a, f, d?, pa?, i?)` only for additional notable files/ops in the same step (do not spam trivial reads).
-4. **Subagents & changes**: For delegated work, pass `ag="<Role>"` and `pa="Main Agent"`. Use `add_step(t, ag?, after?)` for newly discovered steps and `log_event(m, lv?, ag?)` (`info|success|warn|error`) only for key warnings/errors.
-5. **Finish**: Always call `finish_workflow(s="done"|"error", d?)` before your final reply.
+2. **Track steps**: Call `update_step(i, s, d?, ag?, f?, a?, pa?, wf?)` with 1-based step index `i` and status `s` (`pending|running|done|error|skipped`). Setting a step to `"running"` auto-completes prior `"running"` and `"pending"` steps for the active/default agent — mark unused earlier steps `"skipped"` before advancing if needed.
+3. **File/research ops (Balanced)**: Pass the step's primary file/query via `f` and action `a` (`read|edit|write|search|research|delete`) directly in `update_step`. Call `report_file_activity(ag, a, f, d?, pa?, i?, wf?)` only for additional notable files/ops in the same step (do not spam trivial reads).
+4. **Subagents & Swarm**: For delegated work (`invoke_subagent` / `/swarm`), pass `ag="<Role>"` and `pa="Main Agent"`. Either report from the coordinator via `add_step(t, ag?, after?, pa?, wf?)` + `update_step(...)` / `report_file_activity(...)`, or include `wf="<wf_id>"` and `pa="<Parent>"` in worker prompts so isolated workers update the coordinator's workflow directly. Use `log_event(m, lv?, ag?, wf?)` (`info|success|warn|error`) only for key warnings/errors.
+5. **Finish**: Always call `finish_workflow(s="done"|"error", d?, wf?)` before your final reply.
 
 ### Rules
 - Use the exact short parameter names above (`t`, `st`, `i`, `s`, `d`, `ag`, `f`, `a`, `pa`, `m`, `lv`, `after`, `wf`) when calling `agent-tracker` tools.

@@ -129,8 +129,9 @@ def update_step(
     f: str = "",
     a: str = "",
     pa: str = "",
+    wf: str = "",
 ) -> str:
-    """Update step i (1-based). s=pending|running|done|error|skipped, d=detail, ag=agent, f=file, a=read|edit|write|search|research|delete, pa=parent."""
+    """Update step i (1-based). s=pending|running|done|error|skipped, d=detail, ag=agent, f=file, a=read|edit|write|search|research|delete, pa=parent, wf=optional workflow_id."""
     _ensure_started()
     normalized_status = s.strip().lower()
     if normalized_status not in VALID_STEP_STATUSES:
@@ -143,7 +144,7 @@ def update_step(
         if not f.strip():
             return "err: f is required when a is provided"
 
-    target_wf_id = _resolve_target_workflow_id("")
+    target_wf_id = _resolve_target_workflow_id(wf)
     try:
         runtime.call(
             "update_step",
@@ -172,8 +173,9 @@ def report_file_activity(
     d: str = "",
     pa: str = "",
     i: int | None = None,
+    wf: str = "",
 ) -> str:
-    """Log file/research op. ag=agent, a=read|edit|write|search|research|delete, f=file/query, d=note, pa=parent, i=step."""
+    """Log file/research op. ag=agent, a=read|edit|write|search|research|delete, f=file/query, d=note, pa=parent, i=step, wf=optional workflow_id."""
     _ensure_started()
     normalized_action = a.strip().lower()
     if normalized_action not in VALID_FILE_ACTIONS:
@@ -181,7 +183,7 @@ def report_file_activity(
     if not f.strip():
         return "err: f empty"
 
-    target_wf_id = _resolve_target_workflow_id("")
+    target_wf_id = _resolve_target_workflow_id(wf)
     try:
         runtime.call(
             "report_file_activity",
@@ -206,10 +208,12 @@ def add_step(
     t: str,
     ag: str = "",
     after: int | None = None,
+    pa: str = "",
+    wf: str = "",
 ) -> str:
-    """Insert pending step. t=title, ag=agent, after=1-based index (0=start, None=end)."""
+    """Insert pending step. t=title, ag=agent, after=1-based index (0=start, None=end), pa=parent, wf=optional workflow_id."""
     _ensure_started()
-    target_wf_id = _resolve_target_workflow_id("")
+    target_wf_id = _resolve_target_workflow_id(wf)
     try:
         step = runtime.call(
             "add_step",
@@ -218,6 +222,7 @@ def add_step(
                 "t": t,
                 "ag": ag,
                 "after": after,
+                "pa": pa,
             },
         )
     except Exception as exc:
@@ -231,14 +236,15 @@ def log_event(
     m: str,
     lv: str = "info",
     ag: str = "",
+    wf: str = "",
 ) -> str:
-    """Append log. m=text, lv=info|success|warn|error, ag=agent."""
+    """Append log. m=text, lv=info|success|warn|error, ag=agent, wf=optional workflow_id."""
     _ensure_started()
     normalized_level = lv.strip().lower()
     if normalized_level not in VALID_LOG_LEVELS:
         return f"err: lv must be one of {VALID_LOG_LEVELS}"
 
-    target_wf_id = _resolve_target_workflow_id("")
+    target_wf_id = _resolve_target_workflow_id(wf)
     try:
         runtime.call(
             "log_event",

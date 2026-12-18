@@ -227,7 +227,7 @@ class WorkflowStore:
         agent_rec["updated_at"] = ts_str
         if detail and detail.strip():
             agent_rec["current_detail"] = detail.strip()
-        if agent_rec["status"] == "pending":
+        if workflow.get("status") == "running" and agent_rec["status"] == "pending":
             agent_rec["status"] = "running"
 
         return entry
@@ -499,12 +499,15 @@ class WorkflowStore:
         title: str,
         agent_name: str = "",
         after_step: int | None = None,
+        parent_agent: str = "",
     ) -> dict[str, Any]:
         """Insert a new pending step at the end or after a specific step index."""
         if not isinstance(title, str) or not title.strip():
             raise ValueError("title must be a non-empty string.")
         if after_step is not None and (isinstance(after_step, bool) or not isinstance(after_step, int)):
             raise ValueError("after_step must be an integer or None.")
+        if not isinstance(agent_name, str) or not isinstance(parent_agent, str):
+            raise ValueError("agent_name and parent_agent must be strings.")
 
         now_str = _now_str()
         with self._lock:
@@ -523,6 +526,12 @@ class WorkflowStore:
                 insert_pos = after_step
 
             agent = self._resolve_agent_name_unlocked(workflow, agent_name)
+            self._ensure_agent_unlocked(
+                workflow,
+                agent,
+                parent_agent=parent_agent,
+                ts=now_str,
+            )
             new_step = {
                 "id": insert_pos + 1,
                 "agent": agent,
@@ -551,7 +560,6 @@ class WorkflowStore:
                     agent_rec["current_step_id"] = cur_step_id + 1
 
             workflow["updated_at"] = now_str
-            self._ensure_agent_unlocked(workflow, agent, ts=now_str)
             self._append_log(
                 workflow,
                 f"Added step {new_step['id']}: {new_step['title']}",

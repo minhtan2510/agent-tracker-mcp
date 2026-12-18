@@ -413,6 +413,7 @@ class TrackerRuntime:
                 title=pick(params, "title", "t"),
                 agent_name=pick(params, "agent_name", "ag", default=""),
                 after_step=after_step,
+                parent_agent=pick(params, "parent_agent", "pa", default=""),
             )
         elif action == "log_event":
             result = self.store.log_event(
