@@ -15,7 +15,7 @@ Follow this procedure when iterating locally on `agent-tracker-mcp` and restorin
 2. Update `"agent-tracker"` in `~/.gemini/config/mcp_config.json` to run the local venv binary directly:
    ```json
    "agent-tracker": {
-     "command": "/home/minhtan/mcp-tools/agent-tracker-mcp/.venv/bin/agent-tracker-mcp"
+     "command": "<repo-root>/.venv/bin/agent-tracker-mcp"
    }
    ```
 3. Validate JSON syntax:

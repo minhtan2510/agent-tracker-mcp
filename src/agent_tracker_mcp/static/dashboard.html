@@ -24,7 +24,12 @@
 
     --label: #f5f5f7;
     --label-2: rgba(235, 235, 245, 0.70);
-    --label-3: rgba(235, 235, 245, 0.52);
+    --label-3: rgba(235, 235, 245, 0.56);
+    --pending-bg: #111319;
+    --pending-head-bg: #161922;
+    --pending-border: rgba(240, 242, 248, 0.12);
+    --pending-label: rgba(235, 235, 245, 0.80);
+    --pending-label-2: rgba(235, 235, 245, 0.58);
 
     --accent: #0a84ff;
     --accent-text: #409cff;
@@ -45,8 +50,6 @@
     --red-border: rgba(239, 68, 68, 0.68);
 
     --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
-    --r-card: 18px;
-    --r-inner: 10px;
     --r-pill: 999px;
   }
 
@@ -160,6 +163,13 @@
     background: var(--green);
     animation: pulseDot 1.8s var(--ease-apple) infinite;
   }
+  .pill-live.connecting {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--label-2);
+  }
+  .pill-live.connecting::before {
+    background: var(--label-2);
+  }
   .pill-live.offline {
     background: var(--red-tint);
     color: var(--red);
@@ -271,7 +281,10 @@
   .conv-header:focus-visible,
   .node-card:focus-visible,
   .tool-btn:focus-visible,
-  .seg-btn:focus-visible {
+  .seg-btn:focus-visible,
+  .update-pill:focus-visible,
+  .update-copy-btn:focus-visible,
+  .insp-link-btn:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
@@ -711,7 +724,14 @@
     border: 2px solid var(--sub-tint);
   }
   .node-card.node-agent-pod.status-running { border-color: var(--orange-border); }
-  .node-card.node-agent-pod.status-pending { opacity: 0.74; }
+  .node-card.node-agent-pod.status-pending {
+    background: var(--pending-bg);
+    border-color: var(--pending-border);
+  }
+  .node-card.node-agent-pod.status-pending .pod-header { background: var(--pending-head-bg); }
+  .node-card.node-agent-pod.status-pending .node-name { color: var(--pending-label); }
+  .node-card.node-agent-pod.status-pending .sub-tag,
+  .node-card.node-agent-pod.status-pending .node-step { color: var(--pending-label-2); }
   .node-card.node-agent-pod.status-error { border-color: var(--red-border); }
 
   .node-card.node-root-card {
@@ -736,6 +756,10 @@
     background: var(--bg-pod-head);
     border-radius: 14px 14px 0 0;
     border-bottom: 1px solid var(--separator);
+  }
+  .node-agent-pod .pod-header.no-body {
+    border-bottom: none;
+    border-radius: 14px;
   }
   .node-root-card .pod-header {
     padding: 14px 16px;
@@ -818,14 +842,6 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .guide-ring {
-    fill: none;
-    stroke: rgba(255, 255, 255, 0.06);
-    stroke-width: 1.2;
-    stroke-dasharray: 4 6;
-    pointer-events: none;
-    transition: rx 0.32s var(--ease-apple), ry 0.32s var(--ease-apple), cx 0.32s var(--ease-apple), cy 0.32s var(--ease-apple);
-  }
   /* Step Ticket Card (248px quiet graphite, 2px crisp border, no vertical bar) */
   .node-card.node-step-card {
     width: 248px;
@@ -885,7 +901,14 @@
     will-change: transform;
   }
   .node-card.node-step-card.status-error { border-color: var(--red-border); background: #1a1518; }
-  .node-card.node-step-card.status-pending { opacity: 0.68; border-color: rgba(240, 242, 248, 0.11); }
+  .node-card.node-step-card.status-pending {
+    background: var(--pending-bg);
+    border-color: var(--pending-border);
+  }
+  .node-card.node-step-card.status-pending .node-name { color: var(--pending-label); }
+  .node-card.node-step-card.status-pending .node-step,
+  .node-card.node-step-card.status-pending .step-meta-row,
+  .node-card.node-step-card.status-pending .step-num-box { color: var(--pending-label-2); }
 
   .step-head { display: flex; align-items: center; gap: 10px; }
   .step-num-box {
@@ -953,9 +976,11 @@
     align-items: center;
     text-align: center;
     min-height: 64px;
-    opacity: 0.72;
-    border-color: rgba(240, 242, 248, 0.12);
+    background: var(--pending-bg);
+    border-color: var(--pending-border);
   }
+  .node-card.node-action-more .node-name { color: var(--pending-label); }
+  .node-card.node-action-more .node-step { color: var(--pending-label-2); }
   .step-toggle-btn {
     position: absolute;
     top: 50%;
@@ -1196,7 +1221,11 @@
   .act-search { background: var(--purple-tint); color: var(--purple); }
   .act-research { background: rgba(175, 82, 222, 0.18); color: #bf5af2; }
   .act-delete { background: var(--red-tint); color: var(--red); }
-  .act-idle { background: rgba(255, 255, 255, 0.07); color: var(--label-3); }
+  .node-card .act-badge.act-idle {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--label-3);
+    border-color: var(--separator);
+  }
 
   .file-name {
     flex: 1;
@@ -1335,7 +1364,9 @@
   }
   .step-row:last-child { border-bottom: none; }
   .step-row .step-num-box { width: 22px; height: 22px; font-size: 10.5px; }
-  .step-row.status-pending { opacity: 0.72; }
+  .step-row.status-pending .step-title { color: var(--pending-label); }
+  .step-row.status-pending .step-detail-sub,
+  .step-row.status-pending .step-num-box { color: var(--pending-label-2); }
   .step-title { flex: 1; min-width: 0; }
   .step-detail-sub { font-size: 12px; color: var(--label-3); margin-top: 2px; }
 
@@ -1529,7 +1560,7 @@
     .step-trace-ring {
       display: none !important;
     }
-    .node-card, .guide-ring, .edge-line, .edge-particle, .step-file-slot, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .port-layer, .topbar-progress-fill { transition: none !important; }
+    .node-card, .edge-line, .edge-particle, .step-file-slot, .wf-card, .app, .sidebar, .inspector, .panel-backdrop, .panel-toggle-btn, .step-toggle-btn, .port-layer, .topbar-progress-fill { transition: none !important; }
     .sidebar-inner::-webkit-scrollbar-thumb, .insp-body::-webkit-scrollbar-thumb { transition: none !important; }
   }
 </style>
@@ -1542,7 +1573,7 @@
       <div class="brand">
         <span class="brand-name">Agent Tracker</span>
         <div class="brand-actions">
-          <span class="pill-live" id="conn-pill">Live</span>
+          <span class="pill-live connecting" id="conn-pill">Connecting...</span>
           <button type="button" class="drawer-close-btn" onclick="setLeftPanelOpen(false)" aria-label="Đóng danh sách workflow">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>
           </button>
@@ -2032,9 +2063,7 @@ function buildAgentGraph(wf) {
 
   // Group deduplicated file/research activities per step
   const stepNodes = [];
-  const stepMap = new Map();
   const actionNodes = [];
-  const actionMap = new Map();
 
   rawSteps.forEach((s) => {
     const owner = s.agent || defaultAgent;
@@ -2082,7 +2111,6 @@ function buildAgentGraph(wf) {
       logs: ownerNode ? ownerNode.logs : []
     };
     stepNodes.push(stepNode);
-    stepMap.set(stepNode.id, stepNode);
 
     if (isExpanded && dedupList.length) {
       const visibleActs = dedupList.slice(0, MAX_ACTION_CARDS_PER_STEP);
@@ -2111,7 +2139,6 @@ function buildAgentGraph(wf) {
           logs: ownerNode ? ownerNode.logs : []
         };
         actionNodes.push(actNode);
-        actionMap.set(actNode.id, actNode);
       });
 
       if (dedupList.length > MAX_ACTION_CARDS_PER_STEP) {
@@ -2131,7 +2158,6 @@ function buildAgentGraph(wf) {
           logs: ownerNode ? ownerNode.logs : []
         };
         actionNodes.push(moreNode);
-        actionMap.set(moreNode.id, moreNode);
       }
     }
   });
@@ -3034,6 +3060,11 @@ function renderSidebar(workflows, activeId) {
   if (nextSidebarSig === lastSidebarSignature) return;
   lastSidebarSignature = nextSidebarSig;
 
+  const activeWfCard = document.activeElement && document.activeElement.closest
+    ? document.activeElement.closest('.wf-card[data-wf-id]')
+    : null;
+  const focusedWfId = activeWfCard ? activeWfCard.dataset.wfId : null;
+
   wfListEl.textContent = '';
   if (!workflows || !workflows.length) {
     const empty = document.createElement('div');
@@ -3100,6 +3131,7 @@ function renderSidebar(workflows, activeId) {
     grp.workflows.forEach((wf) => {
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.dataset.wfId = wf.id;
       btn.className = `wf-card${wf.id === activeId ? ' active' : ''}`;
       const wfSummaryText = `${wf.task_title} — ${wf.completed_steps}/${wf.total_steps} bước (${statusLabel(wf.status)})`;
       btn.setAttribute('aria-label', wfSummaryText);
@@ -3128,6 +3160,16 @@ function renderSidebar(workflows, activeId) {
     groupEl.appendChild(itemsEl);
     wfListEl.appendChild(groupEl);
   });
+
+  if (focusedWfId) {
+    const cards = wfListEl.querySelectorAll('.wf-card[data-wf-id]');
+    for (const card of cards) {
+      if (card.dataset.wfId === focusedWfId) {
+        if (typeof card.focus === 'function') card.focus({ preventScroll: true });
+        break;
+      }
+    }
+  }
 }
 
 function updateTopbarMeta(wf, agentCount) {
@@ -3421,11 +3463,13 @@ function stepUnifiedMotion(now) {
       nodeSprings.delete(id);
     });
     activeEdgeSpecs = activeEdgeSpecs.filter((spec) => {
-      if (!expiredSet.has(spec.childId)) return true;
+      if (!expiredSet.has(spec.childId) && !expiredSet.has(spec.parentId)) return true;
       if (spec.haloEl) spec.haloEl.remove();
       spec.lineEl.remove();
       if (spec.dotEl) spec.dotEl.remove();
-      if (spec.edgeKey) edgeSpecsByKey.delete(spec.edgeKey);
+      if (spec.edgeKey && edgeSpecsByKey.get(spec.edgeKey) === spec) {
+        edgeSpecsByKey.delete(spec.edgeKey);
+      }
       return false;
     });
     anyNodeChanged = true;
@@ -3632,7 +3676,7 @@ function mountGraph(nodes, wfId = null) {
         ${detailMarkup}
       `;
     } else {
-      const actionClass = a.activeAction ? `act-${a.activeAction}` : 'act-idle';
+      const actionClass = a.activeAction ? `act-${escapeHtml(a.activeAction)}` : 'act-idle';
       const actionText = (a.activeAction ? a.activeAction : 'READ').toUpperCase();
       const toggleBtnMarkup = (isStep && a.actionCount > 0)
         ? `<button type="button" class="step-toggle-btn" aria-expanded="false" aria-label=""><span class="port-layer port-num"><span class="port-num-val">${escapeHtml(String(a.actionCount))}</span></span><span class="port-layer port-plus" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="2.5" y1="6" x2="9.5" y2="6"/><line x1="6" y1="2.5" x2="6" y2="9.5"/></svg></span><span class="port-layer port-minus" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="2.5" y1="6" x2="9.5" y2="6"/></svg></span></button>`
@@ -3672,7 +3716,7 @@ function mountGraph(nodes, wfId = null) {
       } else {
         const hasBody = Boolean(stepLineMarkup || fileRowMarkup);
         baseHtml = `
-        <div class="pod-header">
+        <div class="pod-header${hasBody ? '' : ' no-body'}">
           <div class="pod-icon">${ICONS[a.icon] || ICONS.layers}</div>
           <div class="node-title-wrap">
             <div class="node-title-row">
@@ -3744,7 +3788,7 @@ function mountGraph(nodes, wfId = null) {
     }
     nodeEls.set(a.id, card);
 
-    const targetOpacity = (a.nodeType === 'agent' && a.status === 'pending') ? 0.74 : 1;
+    const targetOpacity = 1;
     const nodeMeta = {
       id: a.id,
       parent: a.parent,
@@ -4225,8 +4269,8 @@ function renderInspector(nodes, wf) {
       <div class="insp-block-head">
         <div class="insp-block-title">Logs (${visibleLogs.length})</div>
         <div class="seg-group">
-          <button type="button" class="seg-btn${logScope === 'agent' ? ' active' : ''}" onclick="setLogScope('agent')">Agent</button>
-          <button type="button" class="seg-btn${logScope === 'all' ? ' active' : ''}" onclick="setLogScope('all')">Tất cả</button>
+          <button type="button" class="seg-btn${logScope === 'agent' ? ' active' : ''}" aria-pressed="${logScope === 'agent' ? 'true' : 'false'}" onclick="setLogScope('agent')">Agent</button>
+          <button type="button" class="seg-btn${logScope === 'all' ? ' active' : ''}" aria-pressed="${logScope === 'all' ? 'true' : 'false'}" onclick="setLogScope('all')">Tất cả</button>
         </div>
       </div>
       <div class="grouped-list">${
@@ -4324,6 +4368,11 @@ function computeInspectorFeedSignature(wf) {
 }
 
 function renderAll() {
+  const workflowsList = currentSnapshot.workflows || [];
+  if (userPinnedWorkflow && selectedWorkflowId && !workflowsList.some(w => w.id === selectedWorkflowId)) {
+    userPinnedWorkflow = false;
+    selectedWorkflowId = currentSnapshot.active_workflow_id || null;
+  }
   if (!userPinnedWorkflow && currentSnapshot.active_workflow_id) {
     selectedWorkflowId = currentSnapshot.active_workflow_id;
   }
@@ -4382,8 +4431,8 @@ function renderAll() {
   }
 }
 
-// Update only live duration text every second without tearing down running SVG animations
-setInterval(() => {
+function syncLiveDurations() {
+  if (typeof document !== 'undefined' && document.hidden) return;
   const wf = getSelectedWorkflow();
   if (!wf) return;
   const runningSteps = (wf.steps || []).filter(s => s.status === 'running');
@@ -4403,7 +4452,15 @@ setInterval(() => {
       if (inspDurEl) inspDurEl.textContent = dur;
     });
   }
-}, 1000);
+}
+
+// Update only live duration text every second without tearing down running SVG animations
+setInterval(syncLiveDurations, 1000);
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) syncLiveDurations();
+  });
+}
 
 window.addEventListener('resize', () => {
   if (followMode && !followManuallyDisabled) {
@@ -4480,6 +4537,10 @@ function applySnapshotPayload(payload) {
 fetchLatestStateSnapshot({ isInitial: true });
 
 const evtSource = new EventSource('/events');
+evtSource.onopen = () => {
+  connPillEl.textContent = 'Live';
+  connPillEl.classList.remove('offline', 'connecting');
+};
 evtSource.onmessage = (event) => {
   let parsed;
   try {
@@ -4494,14 +4555,17 @@ evtSource.onmessage = (event) => {
     stateFetchAbort = null;
   }
   connPillEl.textContent = 'Live';
-  connPillEl.classList.remove('offline');
+  connPillEl.classList.remove('offline', 'connecting');
   applySnapshotPayload(parsed);
   renderAll();
 };
 evtSource.onerror = () => {
   connPillEl.textContent = 'Offline';
+  connPillEl.classList.remove('connecting');
   connPillEl.classList.add('offline');
 };
+
+let copyResetTimer = null;
 
 function checkUpdateStatus(retries = 3) {
   const wrap = document.getElementById('update-wrap');
@@ -4529,38 +4593,61 @@ function checkUpdateStatus(retries = 3) {
       cmdEl.textContent = cmd;
       pill.hidden = false;
 
+      const setPopoverOpen = (open, { restoreFocus = false } = {}) => {
+        popover.hidden = !open;
+        pill.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) {
+          copyBtn.focus();
+        } else if (restoreFocus) {
+          pill.focus();
+        }
+      };
+
+      const markCopied = () => {
+        if (copyResetTimer) {
+          clearTimeout(copyResetTimer);
+          copyResetTimer = null;
+        }
+        copyBtn.classList.add('copied');
+        copyBtn.textContent = 'Copied!';
+        copyResetTimer = setTimeout(() => {
+          copyBtn.classList.remove('copied');
+          copyBtn.textContent = 'Copy';
+          copyResetTimer = null;
+        }, 2000);
+      };
+
       pill.onclick = (e) => {
         e.stopPropagation();
-        const nextHidden = !popover.hidden;
-        popover.hidden = nextHidden;
-        pill.setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
+        setPopoverOpen(popover.hidden);
       };
 
       copyBtn.onclick = (e) => {
         e.stopPropagation();
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(cmd).catch(() => {});
+          navigator.clipboard.writeText(cmd).then(markCopied).catch(() => {});
+          return;
         }
-        copyBtn.classList.add('copied');
-        copyBtn.textContent = 'Copied!';
-        setTimeout(() => {
-          copyBtn.classList.remove('copied');
-          copyBtn.textContent = 'Copy';
-        }, 2000);
+        try {
+          const ok = document.execCommand && document.execCommand('copy');
+          if (ok) markCopied();
+        } catch (_) {}
       };
 
-      document.addEventListener('click', (e) => {
-        if (!popover.hidden && !wrap.contains(e.target)) {
-          popover.hidden = true;
-          pill.setAttribute('aria-expanded', 'false');
-        }
-      });
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !popover.hidden) {
-          popover.hidden = true;
-          pill.setAttribute('aria-expanded', 'false');
-        }
-      });
+      if (!wrap.dataset.boundPopoverEvents) {
+        wrap.dataset.boundPopoverEvents = '1';
+        document.addEventListener('click', (e) => {
+          if (!popover.hidden && !wrap.contains(e.target)) {
+            setPopoverOpen(false);
+          }
+        });
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && !popover.hidden) {
+            e.preventDefault();
+            setPopoverOpen(false, { restoreFocus: true });
+          }
+        });
+      }
     })
     .catch(() => {});
 }

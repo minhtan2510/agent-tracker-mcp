@@ -13,6 +13,8 @@ from typing import Any
 MAX_WORKFLOWS = 50
 MAX_LOGS_PER_WORKFLOW = 500
 MAX_FILE_ACTIVITIES_PER_WORKFLOW = 300
+MAX_STEPS_PER_WORKFLOW = 200
+MAX_AGENTS_PER_WORKFLOW = 100
 DEFAULT_AGENT_NAME = "Main Agent"
 
 VALID_STEP_STATUSES = ("pending", "running", "done", "error", "skipped")
@@ -66,11 +68,15 @@ class WorkflowStore:
         max_workflows: int = MAX_WORKFLOWS,
         max_logs_per_workflow: int = MAX_LOGS_PER_WORKFLOW,
         max_file_activities_per_workflow: int = MAX_FILE_ACTIVITIES_PER_WORKFLOW,
+        max_steps_per_workflow: int = MAX_STEPS_PER_WORKFLOW,
+        max_agents_per_workflow: int = MAX_AGENTS_PER_WORKFLOW,
     ) -> None:
         self._lock = threading.RLock()
         self._max_workflows = max(1, max_workflows)
         self._max_logs_per_workflow = max(1, max_logs_per_workflow)
         self._max_file_activities_per_workflow = max(1, max_file_activities_per_workflow)
+        self._max_steps_per_workflow = max(1, max_steps_per_workflow)
+        self._max_agents_per_workflow = max(1, max_agents_per_workflow)
         # Insertion-ordered dict; newest workflow is placed at the front when initialized.
         self._workflows: dict[str, dict[str, Any]] = {}
         self._active_workflow_id: str | None = None
@@ -105,6 +111,14 @@ class WorkflowStore:
             parent = ""
 
         agents = workflow.setdefault("agents", {})
+        needed_new = (1 if name not in agents else 0) + (
+            1 if parent and parent != name and parent not in agents else 0
+        )
+        if needed_new and (len(agents) + needed_new) > self._max_agents_per_workflow:
+            raise ValueError(
+                f"Workflow cannot exceed {self._max_agents_per_workflow} agents."
+            )
+
         if parent and parent not in agents:
             self._ensure_agent_unlocked(workflow, parent, ts=ts)
 
@@ -274,8 +288,13 @@ class WorkflowStore:
             raise ValueError("task_title must be a non-empty string.")
         if not isinstance(step_titles, (list, tuple)) or not step_titles:
             raise ValueError("step_titles must be a non-empty list of step titles.")
-        if any(not isinstance(title, str) for title in step_titles):
-            raise ValueError("Each item in step_titles must be a string.")
+        if any(not isinstance(title, str) or not title.strip() for title in step_titles):
+            raise ValueError("Each item in step_titles must be a non-empty string.")
+        cleaned_titles = [title.strip() for title in step_titles]
+        if len(cleaned_titles) > self._max_steps_per_workflow:
+            raise ValueError(
+                f"Workflow cannot exceed {self._max_steps_per_workflow} steps."
+            )
 
         now_str = _now_str()
         now_ts = time.time()
@@ -286,7 +305,7 @@ class WorkflowStore:
             {
                 "id": i + 1,
                 "agent": agent,
-                "title": str(title),
+                "title": title,
                 "status": "pending",
                 "detail": "Waiting...",
                 "updated_at": now_str,
@@ -296,7 +315,7 @@ class WorkflowStore:
                 "active_file": "",
                 "file_action": "",
             }
-            for i, title in enumerate(step_titles)
+            for i, title in enumerate(cleaned_titles)
         ]
 
         workflow = {
@@ -378,6 +397,10 @@ class WorkflowStore:
         with self._lock:
             workflow = self._resolve_workflow_unlocked(workflow_id)
             steps = workflow["steps"]
+            if len(steps) >= self._max_steps_per_workflow:
+                raise ValueError(
+                    f"Workflow cannot exceed {self._max_steps_per_workflow} steps."
+                )
             if step_index < 1 or step_index > len(steps):
                 raise IndexError(f"step_index {step_index} is out of range (1..{len(steps)}).")
 
@@ -487,6 +510,10 @@ class WorkflowStore:
         with self._lock:
             workflow = self._resolve_workflow_unlocked(workflow_id)
             steps = workflow["steps"]
+            if len(steps) >= self._max_steps_per_workflow:
+                raise ValueError(
+                    f"Workflow cannot exceed {self._max_steps_per_workflow} steps."
+                )
 
             if after_step is None:
                 insert_pos = len(steps)
@@ -616,8 +643,9 @@ class WorkflowStore:
         summary: str = "",
     ) -> dict[str, Any]:
         """Finalize a workflow with 'done' or 'error' status and record total duration."""
-        if status not in ("done", "error"):
-            raise ValueError("Workflow finish status must be 'done' or 'error'.")
+        finish_statuses = tuple(st for st in VALID_WORKFLOW_STATUSES if st != "running")
+        if status not in finish_statuses:
+            raise ValueError(f"Workflow finish status must be one of {finish_statuses}.")
 
         now_str = _now_str()
         now_ts = time.time()

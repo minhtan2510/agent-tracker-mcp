@@ -14,6 +14,7 @@ from agent_tracker_mcp.state import (
     VALID_FILE_ACTIONS,
     VALID_LOG_LEVELS,
     VALID_STEP_STATUSES,
+    VALID_WORKFLOW_STATUSES,
 )
 
 mcp = MCPServer("agent-tracker")
@@ -92,7 +93,7 @@ def init_workflow(
     ctx: Context | None = None,
 ) -> str:
     """Start workflow and return wf_id. t=title, st=step titles, ag=default agent."""
-    global _current_workflow_id
+    global _current_workflow_id, _url_announced
     _ensure_started()
     client_name, client_version = _extract_client_metadata(ctx)
     try:
@@ -114,7 +115,7 @@ def init_workflow(
         _current_workflow_id = wf_id
         include_url = not _url_announced
         if include_url:
-            globals()["_url_announced"] = True
+            _url_announced = True
 
     return f"ok {wf_id} ({runtime.dashboard_url})" if include_url else f"ok {wf_id}"
 
@@ -131,13 +132,16 @@ def update_step(
 ) -> str:
     """Update step i (1-based). s=pending|running|done|error|skipped, d=detail, ag=agent, f=file, a=read|edit|write|search|research|delete, pa=parent."""
     _ensure_started()
-    if s not in VALID_STEP_STATUSES:
+    normalized_status = s.strip().lower()
+    if normalized_status not in VALID_STEP_STATUSES:
         return f"err: s must be one of {VALID_STEP_STATUSES}"
 
-    if a.strip():
-        normalized_action = a.strip().lower()
+    normalized_action = a.strip().lower()
+    if normalized_action:
         if normalized_action not in VALID_FILE_ACTIONS:
             return f"err: a must be one of {VALID_FILE_ACTIONS}"
+        if not f.strip():
+            return "err: f is required when a is provided"
 
     target_wf_id = _resolve_target_workflow_id("")
     try:
@@ -146,12 +150,12 @@ def update_step(
             {
                 "wf": target_wf_id,
                 "i": i,
-                "s": s,
+                "s": normalized_status,
                 "d": d,
                 "ag": ag,
                 "pa": pa,
                 "f": f,
-                "a": a,
+                "a": normalized_action,
             },
         )
     except Exception as exc:
@@ -230,7 +234,8 @@ def log_event(
 ) -> str:
     """Append log. m=text, lv=info|success|warn|error, ag=agent."""
     _ensure_started()
-    if lv not in VALID_LOG_LEVELS:
+    normalized_level = lv.strip().lower()
+    if normalized_level not in VALID_LOG_LEVELS:
         return f"err: lv must be one of {VALID_LOG_LEVELS}"
 
     target_wf_id = _resolve_target_workflow_id("")
@@ -240,7 +245,7 @@ def log_event(
             {
                 "wf": target_wf_id,
                 "m": m,
-                "lv": lv,
+                "lv": normalized_level,
                 "ag": ag,
             },
         )
@@ -258,20 +263,27 @@ def finish_workflow(
 ) -> str:
     """Finalize workflow. s=done|error, d=summary, wf=optional workflow_id."""
     _ensure_started()
+    normalized_status = s.strip().lower()
+    finish_statuses = tuple(st for st in VALID_WORKFLOW_STATUSES if st != "running")
+    if normalized_status not in finish_statuses:
+        return f"err: s must be one of {finish_statuses}"
+
     target_wf_id = _resolve_target_workflow_id(wf)
     try:
         res = runtime.call(
             "finish_workflow",
             {
                 "wf": target_wf_id,
-                "s": s,
+                "s": normalized_status,
                 "d": d,
             },
         )
     except Exception as exc:
         return f"err: {exc}"
 
-    return f"ok {res['status']} {res.get('duration_sec')}s"
+    duration = res.get("duration_sec")
+    dur_suffix = f" {duration}s" if duration is not None else ""
+    return f"ok {res['status']}{dur_suffix}"
 
 
 @mcp.tool()

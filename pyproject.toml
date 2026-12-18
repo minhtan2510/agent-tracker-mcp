@@ -7,7 +7,11 @@ name = "agent-tracker-mcp"
 version = "0.1.0"
 description = "Real-time Node Graph & workflow progress dashboard MCP server for coding agents"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.10"
+authors = [
+    { name = "Tân Nguyễn", email = "tan.nguyen@gremsy.com" },
+]
 keywords = [
     "mcp",
     "mcp-server",
@@ -35,6 +39,11 @@ dependencies = [
 agent-tracker-mcp = "agent_tracker_mcp:main"
 agent-tracker-dashboard = "agent_tracker_mcp:open_ui"
 agent-tracker-install = "agent_tracker_mcp.installer:main"
+
+[project.urls]
+Homepage = "https://github.com/minhtan2510/agent-tracker-mcp"
+Repository = "https://github.com/minhtan2510/agent-tracker-mcp"
+Issues = "https://github.com/minhtan2510/agent-tracker-mcp/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_tracker_mcp"]

@@ -27,7 +27,7 @@ uvx --from git+https://github.com/minhtan2510/agent-tracker-mcp agent-tracker-in
 ```
 
 > [!TIP]
-> Pass `--yes` (`-y`) for non-interactive mode, `--dry-run` to preview changes without writing files, `--config <path>` to target a specific JSON config file, or `--no-rules` to skip appending Agent Tracker rules to `~/.gemini/GEMINI.md` (when Antigravity is selected, the installer safely appends an idempotent `<!-- AGENT_TRACKER_START -->` block with a `.bak` backup).
+> Pass `--yes` (`-y`) for non-interactive mode, `--dry-run` to preview changes without writing files, `--local` to configure your local `.venv` entrypoint, `--repo-url <url>` for custom forks, `--config <path>` to target a specific JSON config file, `--bin-dir <dir>` / `--no-launcher` to customize or skip the `agent-tracker-dashboard` launcher, or `--rules-path <path>` / `--no-rules` to customize or skip appending Agent Tracker rules to `~/.gemini/GEMINI.md` (with a preserved `.bak` backup).
 
 <details>
 <summary>Agent Rules (for Cursor / Claude / manual setup)</summary>
@@ -121,6 +121,10 @@ flowchart LR
 
 ```text
 agent-tracker-mcp/
+├── .agents/skills/local-mcp-test/
+│   └── SKILL.md             # Local dev/test switch workflow skill
+├── .github/workflows/
+│   └── ci.yml               # GitHub Actions test & syntax matrix (Python 3.10–3.14)
 ├── src/agent_tracker_mcp/
 │   ├── __init__.py          # MCP tool definitions & CLI entrypoints (main, open_ui)
 │   ├── installer.py         # Auto-installer CLI (agent-tracker-install)
@@ -129,8 +133,10 @@ agent-tracker-mcp/
 │   └── static/
 │       └── dashboard.html   # Single-file Node Graph web dashboard
 ├── tests/
+│   ├── test_dashboard_chrome_cdp.mjs # Headless Chrome CDP real DOM checks
 │   └── test_tracker.py      # Unit, Hub/Client runtime, and installer tests
-├── pyproject.toml           # Hatchling build config & project scripts
+├── LICENSE                  # MIT license
+├── pyproject.toml           # Hatchling build config, metadata & project scripts
 └── uv.lock                  # Reproducible dependency lockfile
 ```
 

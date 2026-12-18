@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
@@ -24,13 +25,23 @@ from agent_tracker_mcp.installer import (
     AGENT_TRACKER_RULES_BLOCK,
     RULES_END_MARKER,
     RULES_START_MARKER,
+    _claude_desktop_config_path,
+    _prompt_targets,
     build_server_entry,
+    detect_mcp_clients,
     install_gemini_rules,
     install_to_config,
     install_ui_launcher,
     main as installer_main,
 )
-from agent_tracker_mcp.server import MAX_POST_BODY_BYTES, TrackerRuntime, _ReusableThreadingHTTPServer
+from agent_tracker_mcp.server import (
+    MAX_POST_BODY_BYTES,
+    MAX_SSE_CLIENTS,
+    TrackerRuntime,
+    _ReusableThreadingHTTPServer,
+    get_config_from_env,
+    get_dashboard_url,
+)
 from agent_tracker_mcp.state import WorkflowStore
 
 
@@ -1442,6 +1453,400 @@ class InstallerTests(unittest.TestCase):
                 rules_path.write_text(bad_content, encoding="utf-8")
                 with self.assertRaises(ValueError):
                     install_gemini_rules(rules_path)
+
+
+class Batch3BackendAndMcpTests(unittest.TestCase):
+    """Batch 3 unit and integration tests for BE-09..12, store validation, HTTP/SSE, and MCP tools."""
+
+    def test_store_caps_blank_titles_reopen_reset_and_delta_fallback(self) -> None:
+        store = WorkflowStore(max_steps_per_workflow=3, max_agents_per_workflow=2)
+        with self.assertRaises(ValueError):
+            store.init_workflow("Empty step", ["Valid", "   "])
+        with self.assertRaises(ValueError):
+            store.init_workflow("Too many", ["S1", "S2", "S3", "S4"])
+
+        wf_id, _ = store.init_workflow("Reopenable", ["S1", "S2"], workflow_id="wf-fixed")
+        store.update_step(wf_id, 1, "error", "Transient boom", agent_name="Worker-A")
+        # Agent cap = 2 (Main Agent + Worker-A already present).
+        with self.assertRaises(ValueError):
+            store.update_step(wf_id, 2, "running", "Exceed agent cap", agent_name="Worker-B")
+
+        # Reset error step back to pending and confirm delta fallback on unknown workflow.
+        reset_step = store.update_step(wf_id, 1, "pending")
+        self.assertEqual(reset_step["status"], "pending")
+        self.assertIsNone(reset_step["started_ts"])
+        delta_missing = json.loads(store.get_workflow_delta_json("wf-does-not-exist"))
+        self.assertIn("workflows", delta_missing)
+
+        # Finish workflow and verify invalid status rejected; then reopen with same workflow_id.
+        with self.assertRaises(ValueError):
+            store.finish_workflow(wf_id, status="running")
+        done = store.finish_workflow(wf_id, status="done", summary="All green")
+        self.assertEqual(done["status"], "done")
+
+        store.add_step(wf_id, "S3")
+        with self.assertRaises(ValueError):
+            store.add_step(wf_id, "S4")
+
+        reopened_id, reopened = store.init_workflow("Reopened run", ["Fresh"], workflow_id=wf_id)
+        self.assertEqual(reopened_id, wf_id)
+        self.assertEqual(reopened["status"], "running")
+        self.assertEqual(reopened["total_steps"], 1)
+
+    def test_mcp_tool_validation_normalization_and_client_metadata(self) -> None:
+        import agent_tracker_mcp as entry
+
+        # Isolated runtime store so we don't pollute anything external.
+        iso_store = WorkflowStore()
+        iso_runtime = TrackerRuntime(host="127.0.0.1", port=0, store=iso_store)
+        iso_runtime._is_hub = True  # In-process dispatch without binding socket.
+
+        with (
+            mock.patch.object(entry, "runtime", iso_runtime),
+            mock.patch.object(entry, "_runtime_started", True),
+            mock.patch.object(entry, "_current_workflow_id", None),
+            mock.patch.object(entry, "_url_announced", False),
+        ):
+            self.assertTrue(entry.update_step(1, "running").startswith("err:"))
+            self.assertTrue(entry.finish_workflow("bogus").startswith("err:"))
+            self.assertEqual(entry.get_workflow_state(), "none")
+
+            init_res = entry.init_workflow("Test MCP", ["Step One"])
+            self.assertTrue(init_res.startswith("ok wf-"))
+            self.assertTrue(entry._url_announced)
+            self.assertIn("http://", init_res)
+
+            # BE-10: Reject `a` without `f`; accept normalized `.strip().lower()` values.
+            self.assertEqual(
+                entry.update_step(1, " RUNNING ", a=" READ "),
+                "err: f is required when a is provided",
+            )
+            self.assertEqual(entry.update_step(1, " RUNNING ", f="a.py", a=" READ "), "ok")
+            self.assertEqual(entry.log_event("Heads up", lv=" WARN "), "ok")
+
+            # finish_workflow guards duration_sec=None without printing "Nones".
+            with mock.patch.object(
+                iso_runtime,
+                "call",
+                return_value={"status": "done", "duration_sec": None},
+            ):
+                fin = entry.finish_workflow(" DONE ")
+            self.assertEqual(fin, "ok done")
+
+        # Client metadata detection across IDEs + camelCase clientInfo.
+        class _ClientInfo:
+            def __init__(self, name: str, version: str) -> None:
+                self.name = name
+                self.version = version
+
+        class _Params:
+            def __init__(self, client_info: Any) -> None:
+                self.clientInfo = client_info
+
+        class _Ctx:
+            class _Session:
+                client_params = _Params(_ClientInfo("vscode-host", "1.2.3"))
+            session = _Session()
+
+        env_cases = [
+            ({"CURSOR_TRACE_ID": "1"}, "cursor"),
+            ({"WINDSURF_IPC_HOOK": "/tmp/ws"}, "windsurf"),
+            ({"CLAUDECODE": "1"}, "claude-code"),
+            ({"GEMINI_CLI": "1"}, "gemini-cli"),
+            ({"CODEX_THREAD_ID": "t-1"}, "codex"),
+        ]
+        for extra_env, expected_name in env_cases:
+            with mock.patch.dict(os.environ, extra_env, clear=True):
+                cname, cver = entry._extract_client_metadata(_Ctx())
+            self.assertEqual(cname, expected_name)
+            self.assertEqual(cver, "1.2.3")
+
+    def test_port_bounds_and_bind_all_display_host(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"AGENT_TRACKER_HOST": "0.0.0.0", "AGENT_TRACKER_PORT": "99999"},
+            clear=True,
+        ):
+            host, port, _ = get_config_from_env()
+            self.assertEqual(host, "0.0.0.0")
+            self.assertEqual(port, 8765)
+            self.assertEqual(get_dashboard_url(), "http://agent-tracker.localhost:8765")
+            rt = TrackerRuntime()
+            self.assertEqual(rt.display_host, "agent-tracker.localhost")
+            self.assertEqual(rt.port, 8765)
+
+        with self.assertRaises(ValueError):
+            TrackerRuntime(port=70000)
+
+    def test_http_errors_sse_heartbeat_capacity_drop_oldest_and_failover(self) -> None:
+        with mock.patch.dict(os.environ, {"AGENT_TRACKER_SKIP_UPDATE_CHECK": "1"}, clear=False):
+            hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+            # Shorten heartbeat inside allowed >=0 check for fast test without triggering slow wait.
+            hub.sse_heartbeat = 0.08
+            self.assertTrue(hub.start())
+        try:
+            self.assertTrue(hub.get_update_status()["checked"])
+            self.assertFalse(hub.get_update_status()["update_available"])
+
+            # 404 on unknown GET/POST, 400 on malformed JSON and negative Content-Length, 413 oversized.
+            conn = http.client.HTTPConnection("127.0.0.1", hub.port, timeout=3.0)
+            conn.request("GET", "/does-not-exist")
+            self.assertEqual(conn.getresponse().status, 404)
+            conn.close()
+
+            for body, headers, expected_status in [
+                (b"{bad", {"Content-Type": "application/json"}, 400),
+                (b"{}", {"Content-Type": "application/json", "Content-Length": "-5"}, 400),
+            ]:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{hub.port}/api/rpc",
+                    data=body,
+                    headers=headers,
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=2.0)
+                self.assertEqual(ctx.exception.code, expected_status)
+                ctx.exception.close()
+
+            # Check oversized body -> 413.
+            raw_conn = http.client.HTTPConnection("127.0.0.1", hub.port, timeout=2.0)
+            raw_conn.putrequest("POST", "/api/rpc")
+            raw_conn.putheader("Content-Type", "application/json")
+            raw_conn.putheader("Content-Length", str(MAX_POST_BODY_BYTES + 1))
+            raw_conn.endheaders()
+            self.assertEqual(raw_conn.getresponse().status, 413)
+            raw_conn.close()
+
+            # Verify SSE heartbeat `: ping\n\n` arrives.
+            with urllib.request.urlopen(f"http://127.0.0.1:{hub.port}/events", timeout=2.0) as sse_resp:
+                initial_line = sse_resp.readline().decode("utf-8")
+                self.assertTrue(initial_line.startswith("data: "))
+                sse_resp.readline()
+                ping_line = sse_resp.readline().decode("utf-8")
+                self.assertEqual(ping_line, ": ping\n")
+
+            # Verify queue.Full drops oldest message without blocking broadcast.
+            full_q: queue.Queue[str | None] = queue.Queue(maxsize=1)
+            full_q.put_nowait("stale")
+            with hub._clients_lock:
+                hub._sse_clients.append(full_q)
+            hub.broadcast_state()
+            self.assertNotEqual(full_q.get_nowait(), "stale")
+            with hub._clients_lock:
+                if full_q in hub._sse_clients:
+                    hub._sse_clients.remove(full_q)
+
+            # Verify MAX_SSE_CLIENTS cap -> 503.
+            dummy_qs: list[queue.Queue[str | None]] = [queue.Queue(maxsize=1) for _ in range(MAX_SSE_CLIENTS)]
+            with hub._clients_lock:
+                hub._sse_clients.extend(dummy_qs)
+            try:
+                with self.assertRaises(urllib.error.HTTPError) as cap_ctx:
+                    urllib.request.urlopen(f"http://127.0.0.1:{hub.port}/events", timeout=2.0)
+                self.assertEqual(cap_ctx.exception.code, 503)
+                cap_ctx.exception.close()
+            finally:
+                with hub._clients_lock:
+                    for dq in dummy_qs:
+                        if dq in hub._sse_clients:
+                            hub._sse_clients.remove(dq)
+
+            # Concurrent Client failover race when Hub stops.
+            port = hub.port
+        finally:
+            hub.shutdown()
+
+        c1 = TrackerRuntime(host="127.0.0.1", port=port)
+        c2 = TrackerRuntime(host="127.0.0.1", port=port)
+        results: list[Any] = []
+        errors: list[Exception] = []
+        barrier = threading.Barrier(2)
+
+        def worker(cli: TrackerRuntime, idx: int) -> None:
+            try:
+                barrier.wait(timeout=2.0)
+                res = cli.call("init_workflow", {"t": f"Race {idx}", "st": ["Step 1"]})
+                results.append(res)
+            except Exception as exc:  # pragma: no cover
+                errors.append(exc)
+
+        t1 = threading.Thread(target=worker, args=(c1, 1))
+        t2 = threading.Thread(target=worker, args=(c2, 2))
+        t1.start()
+        t2.start()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+        try:
+            self.assertEqual(errors, [])
+            self.assertEqual(len(results), 2)
+            self.assertEqual(sum(1 for c in (c1, c2) if c._is_hub), 1)
+        finally:
+            c1.shutdown()
+            c2.shutdown()
+
+
+class Batch3InstallerHardeningTests(unittest.TestCase):
+    """Cross-platform, BOM, backup slot, and CLI coverage for installer.py."""
+
+    def test_cross_platform_claude_paths_and_detect_clients(self) -> None:
+        fake_home = Path("/tmp/fakehome-agent-tracker")
+        with mock.patch("agent_tracker_mcp.installer.Path.home", return_value=fake_home):
+            with mock.patch("agent_tracker_mcp.installer.platform.system", return_value="Darwin"):
+                self.assertIn("Library/Application Support/Claude", str(_claude_desktop_config_path()))
+            with (
+                mock.patch("agent_tracker_mcp.installer.platform.system", return_value="Windows"),
+                mock.patch.dict(os.environ, {"APPDATA": "C:/Users/Test/AppData/Roaming"}, clear=False),
+            ):
+                self.assertTrue(str(_claude_desktop_config_path()).endswith("claude_desktop_config.json"))
+            with mock.patch("agent_tracker_mcp.installer.platform.system", return_value="Linux"):
+                self.assertIn(".config/Claude", str(_claude_desktop_config_path()))
+
+            clients = detect_mcp_clients()
+            self.assertEqual([label for label, _, _ in clients], ["Antigravity", "Cursor", "Claude Desktop"])
+
+    def test_bom_json_backup_preservation_and_oserror_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = Path(tmpdir) / ".gemini" / "config" / "mcp_config.json"
+            cfg.parent.mkdir(parents=True)
+            # UTF-8 with BOM (common on Windows PowerShell).
+            cfg.write_bytes(b"\xef\xbb\xbf" + json.dumps({"mcpServers": {"other": {"command": "x"}}}).encode("utf-8"))
+
+            status1, bak1 = install_to_config(cfg, build_server_entry())
+            self.assertEqual(status1, "updated")
+            self.assertIsNotNone(bak1)
+            self.assertTrue(bak1.name.endswith(".bak"))
+
+            # Second write preserves original .bak and uses .bak.1.
+            status2, bak2 = install_to_config(cfg, build_server_entry(local=True), force=True)
+            self.assertEqual(status2, "overwritten")
+            self.assertIsNotNone(bak2)
+            self.assertTrue(bak2.name.endswith(".bak.1"))
+            self.assertTrue(bak1.exists())
+            self.assertTrue(bak2.exists())
+
+            # Root / mcpServers wrong types fail with ValueError.
+            bad_root = Path(tmpdir) / "list.json"
+            bad_root.write_text("[]", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                install_to_config(bad_root, build_server_entry())
+
+            bad_servers = Path(tmpdir) / "bad_servers.json"
+            bad_servers.write_text(json.dumps({"mcpServers": []}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                install_to_config(bad_servers, build_server_entry())
+
+            # OSError in main suppresses Next steps summary and returns 1.
+            out = io.StringIO()
+            with (
+                mock.patch("agent_tracker_mcp.installer.install_to_config", side_effect=PermissionError("denied")),
+                redirect_stdout(out),
+            ):
+                rc = installer_main(
+                    ["--config", str(cfg), "--no-rules", "--no-launcher", "--yes"]
+                )
+            self.assertEqual(rc, 1)
+            self.assertNotIn("Next steps:", out.getvalue())
+
+    def test_prompt_targets_and_cli_flags(self) -> None:
+        clients = [
+            ("Antigravity", Path("/tmp/a.json"), True),
+            ("Cursor", Path("/tmp/c.json"), True),
+        ]
+        with mock.patch("builtins.input", return_value="2, invalid, 9, 2"):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                picked = _prompt_targets(clients)
+        self.assertEqual(picked, [("Cursor", Path("/tmp/c.json"))])
+
+        with mock.patch("builtins.input", return_value="a"):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                picked_all = _prompt_targets(clients)
+        self.assertEqual(len(picked_all), 2)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            antigravity_cfg = root / ".gemini" / "config" / "mcp_config.json"
+            rules_path = root / ".gemini" / "GEMINI.md"
+            bin_dir = root / "bin"
+            rc = installer_main(
+                [
+                    "--config",
+                    str(antigravity_cfg),
+                    "--rules-path",
+                    str(rules_path),
+                    "--bin-dir",
+                    str(bin_dir),
+                    "--repo-url",
+                    "https://example.com/custom.git",
+                    "--no-launcher",
+                    "--yes",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            written = json.loads(antigravity_cfg.read_text(encoding="utf-8"))
+            self.assertIn("https://example.com/custom.git", " ".join(written["mcpServers"]["agent-tracker"]["args"]))
+            self.assertTrue(rules_path.exists())
+
+
+class ChromeHeadlessDomTests(unittest.TestCase):
+    """Real browser DOM & interaction checks using local Chrome headless via Node CDP."""
+
+    def test_real_dom_layout_contrast_xss_and_accessibility(self) -> None:
+        chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+        node_bin = shutil.which("node")
+        if not chrome_bin or not node_bin:
+            self.skipTest("Chrome/Chromium or Node.js not available for headless CDP test")
+
+        store = WorkflowStore()
+        wf_id, _ = store.init_workflow(
+            'Batch 3 DOM <img src=x onerror="window.__xss=1">',
+            [
+                "Running root step",
+                "Pending contrast step",
+                "Error check step",
+            ],
+        )
+        store.update_step(wf_id, 1, "running", "Inspecting layout", active_file="src/app.py", file_action="edit")
+        for idx in range(1, 7):
+            store.report_file_activity(
+                wf_id,
+                "Main Agent",
+                "read",
+                f"src/file_{idx}.py",
+                detail=f"Activity {idx}",
+                step_index=1,
+            )
+        store.report_file_activity(wf_id, "Researcher", "search", "query", parent_agent="Main Agent")
+        store.update_step(wf_id, 3, "error", "Simulated failure", agent_name="Reviewer")
+        store.log_event(wf_id, "Helper standing by", agent_name="Idle Helper")
+
+        with mock.patch.dict(os.environ, {"AGENT_TRACKER_SKIP_UPDATE_CHECK": "1"}, clear=False):
+            runtime = TrackerRuntime(host="127.0.0.1", port=0, store=store)
+            self.assertTrue(runtime.start())
+        with runtime._update_lock:
+            runtime._update_status = {
+                "checked": True,
+                "update_available": True,
+                "update_cmd": "uv cache clean --force agent-tracker-mcp",
+            }
+        try:
+            script_path = Path(__file__).resolve().parent / "test_dashboard_chrome_cdp.mjs"
+            proc = subprocess.run(
+                [node_bin, str(script_path), f"http://127.0.0.1:{runtime.port}/", chrome_bin],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                msg=f"Chrome CDP test failed:\nstdout={proc.stdout}\nstderr={proc.stderr}",
+            )
+            self.assertIn("CHROME_CDP_DOM_TESTS_OK", proc.stdout)
+        finally:
+            runtime.shutdown()
 
 
 if __name__ == "__main__":

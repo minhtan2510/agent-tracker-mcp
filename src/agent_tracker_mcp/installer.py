@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from agent_tracker_mcp.server import resolve_dashboard_urls
+
 DEFAULT_REPO_URL = "git+https://github.com/minhtan2510/agent-tracker-mcp"
 SERVER_KEY = "agent-tracker"
 UI_COMMAND_NAME = "agent-tracker-dashboard"
@@ -45,6 +47,8 @@ host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or "agent-tracke
 raw_port = os.environ.get("AGENT_TRACKER_PORT", "8765").strip()
 try:
     port = int(raw_port)
+    if not (0 <= port <= 65535):
+        port = 8765
 except ValueError:
     port = 8765
 
@@ -98,6 +102,26 @@ def build_server_entry(local: bool = False, repo_url: str = DEFAULT_REPO_URL) ->
     }
 
 
+def _next_backup_path(target: Path) -> Path:
+    """Return the next available backup path (.bak, .bak.1, .bak.2, ...)."""
+    first = target.with_name(f"{target.name}.bak")
+    if not first.exists():
+        return first
+    idx = 1
+    while True:
+        candidate = target.with_name(f"{target.name}.bak.{idx}")
+        if not candidate.exists():
+            return candidate
+        idx += 1
+
+
+def _is_antigravity_config(config_path: Path) -> bool:
+    """Return True if config_path targets an Antigravity MCP config file."""
+    resolved = config_path.expanduser().resolve(strict=False)
+    expected = (Path.home() / ".gemini" / "config" / "mcp_config.json").resolve(strict=False)
+    return resolved == expected or resolved.parts[-3:] == (".gemini", "config", "mcp_config.json")
+
+
 def install_to_config(
     config_path: Path,
     entry: dict[str, Any],
@@ -115,7 +139,7 @@ def install_to_config(
     backup_path: Path | None = None
 
     if existed:
-        raw = config_path.read_text(encoding="utf-8")
+        raw = config_path.read_text(encoding="utf-8-sig")
         try:
             data = json.loads(raw) if raw.strip() else {}
         except json.JSONDecodeError as exc:
@@ -144,7 +168,7 @@ def install_to_config(
 
     config_path.parent.mkdir(parents=True, exist_ok=True)
     if existed:
-        backup_path = config_path.with_name(f"{config_path.name}.bak")
+        backup_path = _next_backup_path(config_path)
         shutil.copy2(config_path, backup_path)
 
     config_path.write_text(
@@ -183,7 +207,7 @@ def install_gemini_rules(
             target.write_text(AGENT_TRACKER_RULES_BLOCK + "\n", encoding="utf-8")
         return "created", None
 
-    existing = target.read_text(encoding="utf-8")
+    existing = target.read_text(encoding="utf-8-sig")
     start_count = existing.count(RULES_START_MARKER)
     end_count = existing.count(RULES_END_MARKER)
 
@@ -224,7 +248,7 @@ def install_gemini_rules(
     if dry_run:
         return status, None
 
-    backup_path = target.with_name(f"{target.name}.bak")
+    backup_path = _next_backup_path(target)
     shutil.copy2(target, backup_path)
     target.write_text(new_content, encoding="utf-8")
     return status, backup_path
@@ -313,13 +337,7 @@ def _prompt_targets(clients: list[tuple[str, Path, bool]]) -> list[tuple[str, Pa
 
 def _dashboard_url() -> tuple[str, str]:
     """Return (friendly_url, fallback_url) based on environment configuration."""
-    host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or "agent-tracker.localhost"
-    raw_port = os.environ.get("AGENT_TRACKER_PORT", "8765").strip()
-    try:
-        port = int(raw_port)
-    except ValueError:
-        port = 8765
-    return f"http://{host}:{port}", f"http://127.0.0.1:{port}"
+    return resolve_dashboard_urls()
 
 
 def _print_dashboard_summary(
@@ -406,7 +424,9 @@ def main(argv: list[str] | None = None) -> int:
     entry = build_server_entry(local=args.local, repo_url=args.repo_url)
 
     if args.config is not None:
-        targets = [("Custom", args.config.expanduser())]
+        custom_path = args.config.expanduser()
+        custom_label = "Antigravity" if _is_antigravity_config(custom_path) else "Custom"
+        targets = [(custom_label, custom_path)]
     else:
         clients = detect_mcp_clients()
         if args.yes:
@@ -416,6 +436,7 @@ def main(argv: list[str] | None = None) -> int:
             targets = _prompt_targets(clients)
             print("\n" + "-" * 60)
 
+    any_succeeded = False
     if not targets:
         print("No target configs selected.")
         exit_code = 0
@@ -429,11 +450,12 @@ def main(argv: list[str] | None = None) -> int:
                     force=args.force,
                     dry_run=args.dry_run,
                 )
-            except ValueError as exc:
+            except (ValueError, OSError) as exc:
                 print(f"[ERROR] {label} ({path}): {exc}", file=sys.stderr)
                 exit_code = 1
                 continue
 
+            any_succeeded = True
             prefix = "[DRY-RUN] " if args.dry_run else ""
             if status == "skipped":
                 print(f"{prefix}[SKIP] {label} ({path}): '{SERVER_KEY}' already exists (use --force to overwrite).")
@@ -441,9 +463,11 @@ def main(argv: list[str] | None = None) -> int:
                 bak_note = f" (backup: {backup_path})" if backup_path else ""
                 print(f"{prefix}[OK] {label} ({path}): {status}{bak_note}.")
 
-    should_install_rules = (not args.no_rules) and (
-        args.rules_path is not None or any(label == "Antigravity" for label, _ in targets)
-    )
+    has_antigravity = any(label == "Antigravity" for label, _ in targets)
+    should_install_rules = (not args.no_rules) and (args.rules_path is not None or has_antigravity)
+    if (not args.no_rules) and args.config is not None and (not has_antigravity) and args.rules_path is None:
+        print("[INFO] Custom --config path provided; pass --rules-path if you also want to install GEMINI.md rules.")
+
     if should_install_rules:
         rules_target = (args.rules_path or default_gemini_rules_path()).expanduser()
         proceed_rules = True
@@ -453,30 +477,44 @@ def main(argv: list[str] | None = None) -> int:
             ).strip().lower()
             proceed_rules = answer in ("", "y", "yes")
         if proceed_rules:
-            rules_status, rules_bak = install_gemini_rules(
-                rules_target,
-                force=args.force,
-                dry_run=args.dry_run,
-            )
-            prefix = "[DRY-RUN] " if args.dry_run else ""
-            if rules_status == "skipped":
-                print(f"{prefix}[SKIP] Antigravity Rules ({rules_target}): already up to date.")
+            try:
+                rules_status, rules_bak = install_gemini_rules(
+                    rules_target,
+                    force=args.force,
+                    dry_run=args.dry_run,
+                )
+            except (ValueError, OSError) as exc:
+                print(f"[ERROR] Antigravity Rules ({rules_target}): {exc}", file=sys.stderr)
+                exit_code = 1
             else:
-                bak_note = f" (backup: {rules_bak})" if rules_bak else ""
-                print(f"{prefix}[OK] Antigravity Rules ({rules_target}): {rules_status}{bak_note}.")
+                any_succeeded = True
+                prefix = "[DRY-RUN] " if args.dry_run else ""
+                if rules_status == "skipped":
+                    print(f"{prefix}[SKIP] Antigravity Rules ({rules_target}): already up to date.")
+                else:
+                    bak_note = f" (backup: {rules_bak})" if rules_bak else ""
+                    print(f"{prefix}[OK] Antigravity Rules ({rules_target}): {rules_status}{bak_note}.")
 
     launcher_path: Path | None = None
     launcher_in_path = True
+    launcher_ok = False
     if not args.no_launcher:
-        launcher_path = install_ui_launcher(args.bin_dir, dry_run=args.dry_run)
-        path_entries = [Path(p).expanduser().resolve() for p in os.environ.get("PATH", "").split(os.pathsep) if p]
-        launcher_in_path = launcher_path.parent.resolve() in path_entries
-        if not launcher_in_path:
-            print(f"[INFO] Add {launcher_path.parent} to your PATH to run '{UI_COMMAND_NAME}' from anywhere.")
+        try:
+            launcher_path = install_ui_launcher(args.bin_dir, dry_run=args.dry_run)
+        except OSError as exc:
+            print(f"[ERROR] UI Launcher: {exc}", file=sys.stderr)
+            exit_code = 1
+        else:
+            launcher_ok = True
+            any_succeeded = True
+            path_entries = [Path(p).expanduser().resolve() for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+            launcher_in_path = launcher_path.parent.resolve() in path_entries
+            if not launcher_in_path:
+                print(f"[INFO] Add {launcher_path.parent} to your PATH to run '{UI_COMMAND_NAME}' from anywhere.")
 
-    if targets or not args.no_launcher:
+    if exit_code == 0 and any_succeeded:
         _print_dashboard_summary(
-            launcher_installed=not args.no_launcher,
+            launcher_installed=launcher_ok,
             launcher_path=launcher_path,
             launcher_in_path=launcher_in_path,
         )

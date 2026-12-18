@@ -8,8 +8,8 @@ import json
 import os
 import queue
 import socket
+import sys
 import threading
-import urllib.error
 import urllib.request
 import uuid
 import webbrowser
@@ -27,6 +27,7 @@ DEFAULT_DISPLAY_HOST = "agent-tracker.localhost"
 DEFAULT_PORT = 8765
 DEFAULT_SSE_HEARTBEAT = 15.0
 MAX_POST_BODY_BYTES = 2 * 1024 * 1024
+MAX_SSE_CLIENTS = 32
 _MAX_IDEMPOTENCY_CACHE = 256
 GITHUB_COMMIT_API = "https://api.github.com/repos/minhtan2510/agent-tracker-mcp/commits/main"
 UPDATE_COMMAND = "uv cache clean --force agent-tracker-mcp"
@@ -44,15 +45,21 @@ _MUTATING_ACTIONS = {
 }
 
 
+def _parse_port(raw_port: Any, default: int = DEFAULT_PORT) -> int:
+    """Parse and validate a TCP port within 0..65535, falling back to default."""
+    if isinstance(raw_port, bool):
+        return default
+    try:
+        port = int(str(raw_port).strip())
+    except (TypeError, ValueError):
+        return default
+    return port if 0 <= port <= 65535 else default
+
+
 def get_config_from_env() -> tuple[str, int, float]:
     """Read host, port, and SSE heartbeat interval from environment variables."""
     host = os.environ.get("AGENT_TRACKER_HOST", DEFAULT_HOST).strip() or DEFAULT_HOST
-
-    raw_port = os.environ.get("AGENT_TRACKER_PORT", str(DEFAULT_PORT)).strip()
-    try:
-        port = int(raw_port)
-    except ValueError:
-        port = DEFAULT_PORT
+    port = _parse_port(os.environ.get("AGENT_TRACKER_PORT", str(DEFAULT_PORT)), DEFAULT_PORT)
 
     raw_hb = os.environ.get("AGENT_TRACKER_SSE_HEARTBEAT", str(DEFAULT_SSE_HEARTBEAT)).strip()
     try:
@@ -63,15 +70,16 @@ def get_config_from_env() -> tuple[str, int, float]:
     return host, port, heartbeat
 
 
+def resolve_dashboard_urls() -> tuple[str, str]:
+    """Return (friendly_url, fallback_url) based on environment configuration."""
+    display_host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or DEFAULT_DISPLAY_HOST
+    port = _parse_port(os.environ.get("AGENT_TRACKER_PORT", str(DEFAULT_PORT)), DEFAULT_PORT)
+    return f"http://{display_host}:{port}", f"http://127.0.0.1:{port}"
+
+
 def get_dashboard_url() -> str:
     """Return the configured user-facing dashboard URL."""
-    display_host = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip() or DEFAULT_DISPLAY_HOST
-    raw_port = os.environ.get("AGENT_TRACKER_PORT", str(DEFAULT_PORT)).strip()
-    try:
-        port = int(raw_port)
-    except ValueError:
-        port = DEFAULT_PORT
-    return f"http://{display_host}:{port}"
+    return resolve_dashboard_urls()[0]
 
 
 class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
@@ -89,6 +97,13 @@ class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
                 self.socket.setsockopt(socket.SOL_SOCKET, exclusive_opt, 1)
         super().server_bind()
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Suppress noisy socket tracebacks when clients disconnect abruptly."""
+        _, exc, _ = sys.exc_info()
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
 
 class TrackerRuntime:
     """Manages Hub HTTP/SSE server lifecycle and automatic Client RPC fallback."""
@@ -102,12 +117,19 @@ class TrackerRuntime:
     ) -> None:
         env_host, env_port, env_hb = get_config_from_env()
         self.host = host if host is not None else env_host
-        self.port = port if port is not None else env_port
+        if port is not None:
+            if isinstance(port, bool) or not isinstance(port, int) or not (0 <= port <= 65535):
+                raise ValueError("port must be an integer between 0 and 65535.")
+            self.port = port
+        else:
+            self.port = env_port
         self.sse_heartbeat = sse_heartbeat if sse_heartbeat is not None else env_hb
 
         env_display = os.environ.get("AGENT_TRACKER_DISPLAY_HOST", "").strip()
         self.display_host = env_display or (
-            DEFAULT_DISPLAY_HOST if self.host in ("127.0.0.1", "localhost") else self.host
+            DEFAULT_DISPLAY_HOST
+            if self.host in ("127.0.0.1", "localhost", "0.0.0.0", "::")
+            else self.host
         )
 
         self.store = store if store is not None else WorkflowStore()
@@ -432,53 +454,67 @@ class TrackerRuntime:
 
         class DashboardHandler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 10.0
 
             def log_message(self, format: str, *args: Any) -> None:
                 # Suppress stdout/stderr HTTP logs so MCP stdio JSON-RPC stays clean.
                 pass
 
+            def _send_bytes(
+                self,
+                status_code: int,
+                content_type: str,
+                body: bytes,
+                cache_control: str = "no-store",
+            ) -> None:
+                try:
+                    self.send_response(status_code)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", cache_control)
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    self.close_connection = True
+
             def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self.send_response(status_code)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
+                self._send_bytes(status_code, "application/json; charset=utf-8", body)
 
             def do_GET(self) -> None:
                 path = self.path.split("?", 1)[0]
                 if path == "/":
-                    body = runtime._load_dashboard_html()
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/html; charset=utf-8")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.send_header("Cache-Control", "no-store")
-                    self.end_headers()
-                    self.wfile.write(body)
+                    self._send_bytes(200, "text/html; charset=utf-8", runtime._load_dashboard_html())
                 elif path == "/api/state":
                     body = runtime.store.get_snapshot_json().encode("utf-8")
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.send_header("Cache-Control", "no-store")
-                    self.end_headers()
-                    self.wfile.write(body)
+                    self._send_bytes(200, "application/json; charset=utf-8", body)
                 elif path == "/api/update-status":
                     self._send_json(200, runtime.get_update_status())
                 elif path == "/events":
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream")
-                    self.send_header("Cache-Control", "no-cache")
-                    self.send_header("Connection", "keep-alive")
-                    self.end_headers()
-
                     client_q: queue.Queue[str | None] = queue.Queue(maxsize=64)
+                    initial = ""
+                    at_capacity = False
                     with runtime._broadcast_lock:
                         with runtime._clients_lock:
-                            runtime._sse_clients.append(client_q)
-                        initial = runtime.store.get_snapshot_json()
+                            if len(runtime._sse_clients) >= MAX_SSE_CLIENTS:
+                                at_capacity = True
+                            else:
+                                runtime._sse_clients.append(client_q)
+                                initial = runtime.store.get_snapshot_json()
+                    if at_capacity:
+                        self._send_json(503, {"ok": False, "error": "Too many SSE connections"})
+                        return
+
                     try:
+                        try:
+                            self.connection.settimeout(max(30.0, float(runtime.sse_heartbeat) * 2.0))
+                        except OSError:
+                            pass
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream")
+                        self.send_header("Cache-Control", "no-cache")
+                        self.send_header("Connection", "keep-alive")
+                        self.end_headers()
                         self.wfile.write(f"data: {initial}\n\n".encode("utf-8"))
                         self.wfile.flush()
 
@@ -497,6 +533,7 @@ class TrackerRuntime:
                     except (BrokenPipeError, ConnectionResetError, OSError):
                         pass
                     finally:
+                        self.close_connection = True
                         with runtime._clients_lock:
                             if client_q in runtime._sse_clients:
                                 runtime._sse_clients.remove(client_q)
@@ -708,7 +745,7 @@ class TrackerRuntime:
         request_id = uuid.uuid4().hex
         try:
             return self._post_rpc_to_hub(action, payload, request_id=request_id)
-        except (urllib.error.URLError, http.client.HTTPException, ConnectionError, OSError):
+        except (http.client.HTTPException, ConnectionError, OSError):
             # Hub may have exited; attempt to promote this process to Hub.
             if self.start():
                 return self._dispatch_rpc_idempotent(action, payload, request_id=request_id)
