@@ -125,6 +125,29 @@ class WorkflowStore:
 
         return agents[name]
 
+    def _recompute_agent_status_unlocked(
+        self,
+        workflow: dict[str, Any],
+        agent_name: str,
+        now_str: str,
+    ) -> None:
+        """Recompute an agent's aggregate status from all steps currently assigned to it."""
+        agent_rec = workflow.get("agents", {}).get(agent_name)
+        if agent_rec is None:
+            return
+        owned_statuses = [
+            s["status"] for s in workflow.get("steps", []) if s["agent"] == agent_name
+        ]
+        if "running" in owned_statuses:
+            agent_rec["status"] = "running"
+        elif "error" in owned_statuses:
+            agent_rec["status"] = "error"
+        elif any(st in ("done", "skipped") for st in owned_statuses):
+            agent_rec["status"] = "done"
+        else:
+            agent_rec["status"] = "pending"
+        agent_rec["updated_at"] = now_str
+
     def _resolve_activity_step_id_unlocked(
         self,
         workflow: dict[str, Any],
@@ -247,10 +270,12 @@ class WorkflowStore:
         client_version: str = "",
     ) -> tuple[str, dict[str, Any]]:
         """Initialize a new workflow and set it as active."""
-        if not task_title or not task_title.strip():
-            raise ValueError("task_title must not be empty.")
-        if not step_titles:
-            raise ValueError("step_titles must contain at least one step.")
+        if not isinstance(task_title, str) or not task_title.strip():
+            raise ValueError("task_title must be a non-empty string.")
+        if not isinstance(step_titles, (list, tuple)) or not step_titles:
+            raise ValueError("step_titles must be a non-empty list of step titles.")
+        if any(not isinstance(title, str) for title in step_titles):
+            raise ValueError("Each item in step_titles must be a string.")
 
         now_str = _now_str()
         now_ts = time.time()
@@ -329,8 +354,16 @@ class WorkflowStore:
         file_action: str = "",
     ) -> dict[str, Any]:
         """Update a step's status, timing metrics, agent hierarchy, and optional file activity."""
-        if status not in VALID_STEP_STATUSES:
+        if isinstance(step_index, bool) or not isinstance(step_index, int):
+            raise ValueError("step_index must be an integer.")
+        if not isinstance(status, str) or status not in VALID_STEP_STATUSES:
             raise ValueError(f"Invalid status '{status}'. Must be one of {VALID_STEP_STATUSES}.")
+        if not isinstance(detail, str):
+            raise ValueError("detail must be a string.")
+        if not isinstance(agent_name, str) or not isinstance(parent_agent, str):
+            raise ValueError("agent_name and parent_agent must be strings.")
+        if not isinstance(active_file, str) or not isinstance(file_action, str):
+            raise ValueError("active_file and file_action must be strings.")
 
         clean_file = (active_file or "").strip()
         resolved_action = (file_action or "").strip().lower() or "read"
@@ -350,12 +383,14 @@ class WorkflowStore:
 
             step = steps[step_index - 1]
             prev_status = step["status"]
+            prev_owner = step["agent"]
             default_agent = workflow.get("default_agent", DEFAULT_AGENT_NAME)
             target_agent = (
                 self._resolve_agent_name_unlocked(workflow, agent_name)
                 if agent_name
-                else step["agent"]
+                else prev_owner
             )
+            affected_agents: set[str] = {prev_owner}
 
             if status == "running":
                 # Auto-complete earlier steps for the same agent or default root agent so
@@ -366,23 +401,16 @@ class WorkflowStore:
                         default_agent,
                     ):
                         _close_step(prev_step, "done", now_ts, now_str)
-                        prev_agent = workflow.get("agents", {}).get(prev_step["agent"])
-                        if prev_agent is not None and prev_agent.get("status") == "running":
-                            has_other_running = any(
-                                s["status"] == "running" and s["agent"] == prev_step["agent"]
-                                for s in steps
-                                if s["id"] != step["id"]
-                            )
-                            if not has_other_running:
-                                prev_agent["status"] = "done"
-                                prev_agent["updated_at"] = now_str
+                        affected_agents.add(prev_step["agent"])
 
             step["status"] = status
             step["updated_at"] = now_str
             if detail:
                 step["detail"] = detail
+            elif prev_status == "pending" and status != "pending" and step.get("detail") == "Waiting...":
+                step["detail"] = ""
             if agent_name:
-                step["agent"] = self._resolve_agent_name_unlocked(workflow, agent_name)
+                step["agent"] = target_agent
             if clean_file:
                 step["active_file"] = clean_file
                 step["file_action"] = resolved_action
@@ -416,15 +444,9 @@ class WorkflowStore:
             agent_rec["current_detail"] = step["detail"]
             agent_rec["updated_at"] = now_str
 
-            owned_statuses = [s["status"] for s in steps if s["agent"] == agent_rec["name"]]
-            if status == "running" or "running" in owned_statuses:
-                agent_rec["status"] = "running"
-            elif status == "error" or "error" in owned_statuses:
-                agent_rec["status"] = "error"
-            elif any(st in ("done", "skipped") for st in owned_statuses):
-                agent_rec["status"] = "done"
-            else:
-                agent_rec["status"] = "pending"
+            affected_agents.add(agent_rec["name"])
+            for ag_name in affected_agents:
+                self._recompute_agent_status_unlocked(workflow, ag_name, now_str)
 
             if clean_file:
                 self._append_file_activity_unlocked(
@@ -456,8 +478,10 @@ class WorkflowStore:
         after_step: int | None = None,
     ) -> dict[str, Any]:
         """Insert a new pending step at the end or after a specific step index."""
-        if not title or not title.strip():
-            raise ValueError("title must not be empty.")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("title must be a non-empty string.")
+        if after_step is not None and (isinstance(after_step, bool) or not isinstance(after_step, int)):
+            raise ValueError("after_step must be an integer or None.")
 
         now_str = _now_str()
         with self._lock:
@@ -518,9 +542,9 @@ class WorkflowStore:
         agent_name: str = "",
     ) -> dict[str, Any]:
         """Append a custom structured log event to a workflow."""
-        if not message or not message.strip():
-            raise ValueError("message must not be empty.")
-        if level not in VALID_LOG_LEVELS:
+        if not isinstance(message, str) or not message.strip():
+            raise ValueError("message must be a non-empty string.")
+        if not isinstance(level, str) or level not in VALID_LOG_LEVELS:
             raise ValueError(f"Invalid level '{level}'. Must be one of {VALID_LOG_LEVELS}.")
 
         now_str = _now_str()
@@ -549,13 +573,15 @@ class WorkflowStore:
         step_index: int | None = None,
     ) -> dict[str, Any]:
         """Record a granular file read/edit/write/search/research/delete event for an agent."""
-        normalized_action = (action or "").strip().lower()
+        if not isinstance(action, str):
+            raise ValueError("action must be a string.")
+        if not isinstance(file_path, str) or not file_path.strip():
+            raise ValueError("file_path must be a non-empty string.")
+        normalized_action = action.strip().lower()
         if normalized_action not in VALID_FILE_ACTIONS:
             raise ValueError(
                 f"Invalid action '{normalized_action}'. Must be one of {VALID_FILE_ACTIONS}."
             )
-        if not file_path or not file_path.strip():
-            raise ValueError("file_path must not be empty.")
 
         now_str = _now_str()
         with self._lock:

@@ -71,17 +71,16 @@ def _extract_client_metadata(ctx: Context | None) -> tuple[str, str]:
     ):
         if os.environ.get("ANTIGRAVITY_AGENT") or os.environ.get("ANTIGRAVITY_LS_ADDRESS"):
             return "antigravity", version or os.environ.get("ANTIGRAVITY_LS_VERSION", "").strip()
-        if not name:
-            if os.environ.get("CURSOR_TRACE_ID") or os.environ.get("CURSOR_CLI"):
-                return "cursor", version
-            if os.environ.get("WINDSURF_IPC_HOOK") or os.environ.get("CODEIUM_EDITOR"):
-                return "windsurf", version
-            if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
-                return "claude-code", version
-            if os.environ.get("GEMINI_CLI"):
-                return "gemini-cli", version
-            if os.environ.get("CODEX_SANDBOX") or os.environ.get("CODEX_THREAD_ID"):
-                return "codex", version
+        if os.environ.get("CURSOR_TRACE_ID") or os.environ.get("CURSOR_CLI"):
+            return "cursor", version
+        if os.environ.get("WINDSURF_IPC_HOOK") or os.environ.get("CODEIUM_EDITOR"):
+            return "windsurf", version
+        if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
+            return "claude-code", version
+        if os.environ.get("GEMINI_CLI"):
+            return "gemini-cli", version
+        if os.environ.get("CODEX_SANDBOX") or os.environ.get("CODEX_THREAD_ID"):
+            return "codex", version
     return name, version
 
 

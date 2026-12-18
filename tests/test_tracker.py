@@ -387,6 +387,35 @@ class WorkflowStoreTests(unittest.TestCase):
         err_wf = store.finish_workflow(wf_err, status="error")
         self.assertEqual([s["status"] for s in err_wf["steps"]], ["done", "error", "pending"])
 
+    def test_be04_be05_waiting_cleared_and_agent_status_recomputed(self) -> None:
+        store = WorkflowStore()
+        wf_id, _ = store.init_workflow("Reassign & Status", ["S1", "S2", "S3"], "Main Agent")
+
+        # BE-04: pending -> running without detail clears "Waiting..." on step and agent.
+        step1 = store.update_step(wf_id, 1, "running")
+        self.assertEqual(step1["detail"], "")
+        mid = store.get_workflow_state(wf_id)
+        assert mid is not None
+        self.assertEqual(mid["agents"]["Main Agent"]["current_detail"], "")
+
+        # BE-05 part 1: Reassigning running step to another agent recomputes old agent status.
+        store.update_step(wf_id, 2, "running", "A works", agent_name="AgentA")
+        store.update_step(wf_id, 2, "running", "B takes over", agent_name="AgentB")
+        after_reassign = store.get_workflow_state(wf_id)
+        assert after_reassign is not None
+        self.assertEqual(after_reassign["agents"]["AgentA"]["status"], "pending")
+        self.assertEqual(after_reassign["agents"]["AgentB"]["status"], "running")
+
+        # BE-05 part 2: Auto-closing a prior step of an agent with an errored step preserves error.
+        store.update_step(wf_id, 1, "error", "Root failed", agent_name="Main Agent")
+        store.update_step(wf_id, 2, "running", "Root step 2", agent_name="Main Agent")
+        store.update_step(wf_id, 3, "running", "SubC runs", agent_name="SubC")
+        after_autoclose = store.get_workflow_state(wf_id)
+        assert after_autoclose is not None
+        self.assertEqual(after_autoclose["steps"][1]["status"], "done")
+        self.assertEqual(after_autoclose["agents"]["Main Agent"]["status"], "error")
+        self.assertEqual(after_autoclose["agents"]["SubC"]["status"], "running")
+
     def test_mcp_tool_compact_responses(self) -> None:
         import agent_tracker_mcp as mcp_mod
 
@@ -448,6 +477,18 @@ class WorkflowStoreTests(unittest.TestCase):
                 ag_name, ag_ver = mcp_mod._extract_client_metadata(_Ctx("vscode", ""))
             self.assertEqual(ag_name, "antigravity")
             self.assertEqual(ag_ver, "1.99")
+
+            # BE-07: Generic VS Code handshake detects forked IDE env markers too.
+            for env_vars, expected_client in [
+                ({"CURSOR_TRACE_ID": "abc"}, "cursor"),
+                ({"WINDSURF_IPC_HOOK": "/tmp/ws"}, "windsurf"),
+                ({"CLAUDECODE": "1"}, "claude-code"),
+                ({"GEMINI_CLI": "1"}, "gemini-cli"),
+                ({"CODEX_THREAD_ID": "t1"}, "codex"),
+            ]:
+                with mock.patch.dict(os.environ, env_vars, clear=True):
+                    fork_name, _ = mcp_mod._extract_client_metadata(_Ctx("vscode", "1.0"))
+                self.assertEqual(fork_name, expected_client)
 
             # Unknown client with clean env leaves client_name empty.
             with mock.patch.dict(os.environ, {}, clear=True):
@@ -800,6 +841,74 @@ class TrackerRuntimeTests(unittest.TestCase):
             mock_sock.setsockopt.assert_called_once_with(socket.SOL_SOCKET, 0xFFFFFFFC, 1)
             super_bind.assert_called_once_with(mock_server)
 
+    def test_post_rpc_type_errors_return_400_and_retry_is_idempotent(self) -> None:
+        hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        client = None
+        try:
+            self.assertTrue(hub.start())
+            client = TrackerRuntime(host="127.0.0.1", port=hub.port, sse_heartbeat=1.0)
+            self.assertFalse(client.start())
+
+            wf_id = client.call("init_workflow", {"t": "Validation & Idempotency", "st": ["S1"]})["workflow_id"]
+
+            # BE-06: Malformed parameter types must return HTTP 400 (not 500).
+            bad_payloads = [
+                {"action": "update_step", "params": {"wf": wf_id, "s": "running"}},
+                {"action": "update_step", "params": {"wf": wf_id, "i": True, "s": "running"}},
+                {"action": "init_workflow", "params": {"t": "Bad steps", "st": "abc"}},
+                {"action": "log_event", "params": {"wf": wf_id, "m": 123}},
+                {"action": "report_file_activity", "params": {"wf": wf_id, "ag": "Main Agent", "a": 99, "f": "x.py"}},
+            ]
+            for item in bad_payloads:
+                req = urllib.request.Request(
+                    f"{hub._internal_url}/api/rpc",
+                    data=json.dumps(item).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=3.0)
+                self.assertEqual(ctx.exception.code, 400, f"Expected 400 for payload={item}")
+                ctx.exception.close()
+
+            # BE-08: Sending same request_id twice deduplicates non-idempotent add_step/log_event.
+            dup_req_id = "req-fixed-123"
+            step_res_1 = client._post_rpc_to_hub("add_step", {"wf": wf_id, "t": "Inserted Once"}, request_id=dup_req_id)
+            step_res_2 = client._post_rpc_to_hub("add_step", {"wf": wf_id, "t": "Inserted Once"}, request_id=dup_req_id)
+            self.assertEqual(step_res_1["id"], step_res_2["id"])
+            wf_state = hub.store.get_workflow_state(wf_id)
+            assert wf_state is not None
+            self.assertEqual(len(wf_state["steps"]), 2)
+
+            # Retry exception cleanup closes and clears stale _rpc_conn.
+            with mock.patch.object(client, "_send_rpc_once", side_effect=OSError("boom")):
+                with self.assertRaises(OSError):
+                    client._post_rpc_to_hub("log_event", {"wf": wf_id, "m": "fail"}, request_id="req-fail")
+            self.assertIsNone(client._rpc_conn)
+        finally:
+            if client is not None:
+                client.shutdown()
+            hub.shutdown()
+
+    def test_promote_to_hub_closes_stale_client_rpc_conn(self) -> None:
+        hub1 = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        client = None
+        try:
+            self.assertTrue(hub1.start())
+            port = hub1.port
+            client = TrackerRuntime(host="127.0.0.1", port=port, sse_heartbeat=1.0)
+            self.assertFalse(client.start())
+            client.call("init_workflow", {"t": "Warm conn", "st": ["S1"]})
+            self.assertIsNotNone(client._rpc_conn)
+
+            hub1.shutdown()
+            self.assertTrue(client.start())
+            self.assertIsNone(client._rpc_conn)
+        finally:
+            if client is not None:
+                client.shutdown()
+            hub1.shutdown()
+
     def test_keepalive_rpc_connection_reuse_and_stale_recovery(self) -> None:
         hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
         client = None
@@ -913,6 +1022,7 @@ const getById = (id) => {
   return elCache.get(id);
 };
 
+let evtSourceInst = null;
 const sandbox = {
   console,
   Math,
@@ -930,6 +1040,7 @@ const sandbox = {
   NaN,
   isFinite,
   parseFloat,
+  AbortController,
   performance: { now: () => 1000 },
   matchMedia: () => ({ matches: false, addEventListener: () => {} }),
   localStorage: { getItem: () => null, setItem: () => {} },
@@ -942,7 +1053,7 @@ const sandbox = {
   addEventListener: () => {},
   removeEventListener: () => {},
   fetch: () => Promise.resolve({ json: () => Promise.resolve({ checked: true, update_available: false }) }),
-  EventSource: function() { return {}; },
+  EventSource: function() { evtSourceInst = {}; return evtSourceInst; },
   ResizeObserver: undefined,
   MutationObserver: undefined,
   document: {
@@ -958,7 +1069,10 @@ const sandbox = {
 };
 sandbox.window = sandbox;
 
-vm.runInNewContext(scriptSrc + '\nthis.__getNodeEls = () => nodeEls;\nthis.__getInspBody = () => document.getElementById("insp-body");', sandbox);
+vm.runInNewContext(
+  scriptSrc + '\nthis.__getNodeEls = () => nodeEls;\nthis.__getInspBody = () => document.getElementById("insp-body");\nthis.__getCam = () => ({ zoom, followMode, followManuallyDisabled, panX, panY });\nthis.__setManualZoom = (z) => { zoom = z; followMode = false; followManuallyDisabled = true; };',
+  sandbox
+);
 
 const wf = {
   id: 'wf-1',
@@ -1072,6 +1186,55 @@ assert.ok(stepEl._stepHeadEl.getAttribute('aria-label'), 'step-head must have de
 
 sandbox.renderInspector(nodesAfter, wfAct);
 assert.ok(getById('insp-body').innerHTML.includes('class="step-row clickable status-running" role="button" tabindex="0"'));
+
+// FE-03: estHeight(root) and estHeight(subagent) match rendered header bounds (>= 70 / >= 64).
+const rootPod = nodesAfter.find(n => n.isRootCenter);
+assert.ok(sandbox.estHeight({ isRootCenter: true, nodeType: 'agent', stepTitle: '', activeFile: '' }) >= 70);
+assert.ok(sandbox.estHeight({ isRootCenter: false, nodeType: 'agent', stepTitle: '', activeFile: '' }) >= 64);
+assert.ok(sandbox.estHeight(rootPod) >= 70);
+
+// FE-04: Toggling panel while Follow is off preserves manual zoom instead of resetting via fitView.
+sandbox.__setManualZoom(1.75);
+sandbox.applyPanelStates({ recenter: true });
+assert.strictEqual(sandbox.__getCam().zoom, 1.75, 'manual zoom must be preserved on panel toggle when Follow is off');
+
+// FE-05: Malformed SSE JSON frame must not crash evtSource.onmessage.
+assert.doesNotThrow(() => {
+  evtSourceInst.onmessage({ data: '{not valid json' });
+});
+
+// FE-06: Signature includes step title & agent detail, and buildAgentGraph picks latest activeFile.
+const wfLatestFile = {
+  id: 'wf-sig',
+  status: 'running',
+  default_agent: 'Main Agent',
+  agents: { 'Main Agent': { name: 'Main Agent', parent: null, status: 'running', current_step_title: 'OldT', current_detail: 'OldD', active_file: '' } },
+  steps: [{ id: 1, agent: 'Main Agent', title: 'Step A', status: 'running' }],
+  file_activities: [
+    { id: 'f1', ts: '10:00:00', agent: 'Main Agent', step_id: 1, action: 'read', file_path: 'first.py' },
+    { id: 'f2', ts: '10:00:01', agent: 'Main Agent', step_id: 1, action: 'edit', file_path: 'latest.py' },
+  ],
+  logs: [],
+};
+const sigA = sandbox.computeGraphSignature(wfLatestFile);
+wfLatestFile.steps[0].title = 'Step A Renamed';
+assert.notStrictEqual(sandbox.computeGraphSignature(wfLatestFile), sigA, 'computeGraphSignature must detect step.title change');
+const sigB = sandbox.computeGraphSignature(wfLatestFile);
+wfLatestFile.agents['Main Agent'].current_detail = 'NewD';
+assert.notStrictEqual(sandbox.computeGraphSignature(wfLatestFile), sigB, 'computeGraphSignature must detect agent.current_detail change');
+const latestNodes = sandbox.buildAgentGraph(wfLatestFile);
+assert.strictEqual(latestNodes.find(n => n.id === 'Main Agent').activeFile, 'latest.py', 'must prefer newest activity file over oldest');
+
+// FE-07: Clearing selection renders empty-state in Inspector immediately without falling back to Main Agent.
+sandbox.applySnapshotPayload({ active_workflow_id: 'wf-act', workflows: [wfAct] });
+sandbox.renderAll();
+sandbox.selectNodeById('Main Agent');
+assert.strictEqual(getById('insp-name').textContent, 'Main Agent');
+sandbox.clearCardSelection();
+assert.strictEqual(getById('insp-name').textContent, 'Chưa chọn card');
+assert.ok(getById('insp-body').innerHTML.includes('Chọn một card trên đồ thị'));
+sandbox.setRightPanelOpen(true);
+assert.strictEqual(getById('insp-name').textContent, 'Chưa chọn card');
 """
         with tempfile.TemporaryDirectory() as tmpdir:
             js_path = Path(tmpdir) / "dashboard_extracted.js"
@@ -1253,6 +1416,32 @@ class InstallerTests(unittest.TestCase):
             with mock.patch("agent_tracker_mcp.installer.sys.executable", str(venv_python)):
                 entry = build_server_entry(local=True)
             self.assertEqual(entry["command"], str(venv_exe))
+
+    def test_inf02_inf03_inf04_rules_markers_and_windows_launcher(self) -> None:
+        self.assertIn('`"running"` and `"pending"`', AGENT_TRACKER_RULES_BLOCK)
+
+        # INF-03: Windows .cmd uses CRLF without double CR and supports py -3 fallback.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bin_dir = Path(tmpdir) / "winbin"
+            with mock.patch("agent_tracker_mcp.installer.platform.system", return_value="Windows"):
+                cmd_path = install_ui_launcher(bin_dir)
+            self.assertEqual(cmd_path.name, "agent-tracker-dashboard.cmd")
+            raw = cmd_path.read_bytes()
+            self.assertIn(b"\r\n", raw)
+            self.assertNotIn(b"\r\r\n", raw)
+            self.assertIn(b"py -3", raw)
+
+        # INF-04: Corrupted, reversed, or duplicated rule markers raise ValueError instead of duplicating blocks.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rules_path = Path(tmpdir) / "GEMINI.md"
+            for bad_content in [
+                f"{RULES_START_MARKER}\nmissing end\n",
+                f"{RULES_END_MARKER}\nreversed\n{RULES_START_MARKER}\n",
+                f"{AGENT_TRACKER_RULES_BLOCK}\n\n{AGENT_TRACKER_RULES_BLOCK}\n",
+            ]:
+                rules_path.write_text(bad_content, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    install_gemini_rules(rules_path)
 
 
 if __name__ == "__main__":

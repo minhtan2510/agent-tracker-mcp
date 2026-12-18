@@ -25,7 +25,7 @@ When the `agent-tracker` MCP server is available, track progress for execution a
 
 ### Workflow
 1. **Start**: Call `init_workflow(t, st, ag?)` before the first action (`t`=task title, `st`=list of step titles, `ag`=default agent, default `"Main Agent"`), then immediately call `update_step(i=1, s="running", ...)` for step 1.
-2. **Track steps**: Call `update_step(i, s, d?, ag?, f?, a?, pa?)` with 1-based step index `i` and status `s` (`pending|running|done|error|skipped`). Setting a step to `"running"` only auto-completes prior `"running"` steps — never skip step 1 or leave earlier steps `"pending"` (mark unused steps `"skipped"`).
+2. **Track steps**: Call `update_step(i, s, d?, ag?, f?, a?, pa?)` with 1-based step index `i` and status `s` (`pending|running|done|error|skipped`). Setting a step to `"running"` auto-completes prior `"running"` and `"pending"` steps for the active/default agent — mark unused earlier steps `"skipped"` before advancing if needed.
 3. **File/research ops (Balanced)**: Pass the step's primary file/query via `f` and action `a` (`read|edit|write|search|research|delete`) directly in `update_step`. Call `report_file_activity(ag, a, f, d?, pa?, i?)` only for additional notable files/ops in the same step (do not spam trivial reads).
 4. **Subagents & changes**: For delegated work, pass `ag="<Role>"` and `pa="Main Agent"`. Use `add_step(t, ag?, after?)` for newly discovered steps and `log_event(m, lv?, ag?)` (`info|success|warn|error`) only for key warnings/errors.
 5. **Finish**: Always call `finish_workflow(s="done"|"error", d?)` before your final reply.
@@ -184,10 +184,28 @@ def install_gemini_rules(
         return "created", None
 
     existing = target.read_text(encoding="utf-8")
-    start_idx = existing.find(RULES_START_MARKER)
-    end_idx = existing.find(RULES_END_MARKER)
+    start_count = existing.count(RULES_START_MARKER)
+    end_count = existing.count(RULES_END_MARKER)
 
-    if start_idx != -1 and end_idx != -1 and start_idx < end_idx:
+    if start_count != end_count:
+        raise ValueError(
+            f"Unpaired Agent Tracker rule markers in {target} "
+            f"(found {start_count} start and {end_count} end markers)."
+        )
+    if start_count > 1:
+        raise ValueError(
+            f"Multiple Agent Tracker rule blocks ({start_count}) found in {target}; "
+            "please deduplicate them manually first."
+        )
+
+    if start_count == 1:
+        start_idx = existing.find(RULES_START_MARKER)
+        end_idx = existing.find(RULES_END_MARKER)
+        if start_idx > end_idx:
+            raise ValueError(
+                f"Reversed Agent Tracker rule markers in {target} "
+                f"({RULES_END_MARKER} appears before {RULES_START_MARKER})."
+            )
         end_pos = end_idx + len(RULES_END_MARKER)
         current_block = existing[start_idx:end_pos]
         if current_block == AGENT_TRACKER_RULES_BLOCK and not force:
@@ -231,10 +249,17 @@ def install_ui_launcher(
         if not dry_run:
             target_dir.mkdir(parents=True, exist_ok=True)
             script_path.write_text(_LAUNCHER_PY, encoding="utf-8")
-            launcher_path.write_text(
-                f'@echo off\r\npython "%~dp0{UI_COMMAND_NAME}.py" %*\r\n',
-                encoding="utf-8",
+            cmd_content = (
+                "@echo off\r\n"
+                "where py >nul 2>nul\r\n"
+                "if %errorlevel%==0 (\r\n"
+                f'  py -3 "%~dp0{UI_COMMAND_NAME}.py" %*\r\n'
+                ") else (\r\n"
+                f'  python "%~dp0{UI_COMMAND_NAME}.py" %*\r\n'
+                ")\r\n"
             )
+            with launcher_path.open("w", encoding="utf-8", newline="") as fh:
+                fh.write(cmd_content)
         return launcher_path
 
     launcher_path = target_dir / UI_COMMAND_NAME

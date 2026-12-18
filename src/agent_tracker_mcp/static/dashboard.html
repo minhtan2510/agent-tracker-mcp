@@ -1853,7 +1853,7 @@ function estHeight(n) {
     return 64 + (hasText ? 44 : 0) + (hasFile ? 40 : 0);
   }
   const hasBody = hasText || hasFile;
-  const headH = n.isRootCenter ? 68 : 56;
+  const headH = n.isRootCenter ? 70 : 64;
   return headH + (hasBody ? 24 : 0) + (hasText ? 38 : 0) + (hasFile ? 36 : 0) + (hasText && hasFile ? 8 : 0);
 }
 
@@ -1875,6 +1875,7 @@ function buildAgentGraph(wf) {
       detail: rec.current_detail || '',
       activeFile: rec.active_file || '',
       activeAction: rec.active_action || '',
+      hasExplicitActiveFile: Boolean(rec.active_file),
       steps: [],
       files: [],
       logs: []
@@ -1932,6 +1933,7 @@ function buildAgentGraph(wf) {
         detail: '',
         activeFile: act.file_path || '',
         activeAction: act.action || 'read',
+        hasExplicitActiveFile: false,
         steps: [],
         files: [],
         logs: []
@@ -1939,7 +1941,7 @@ function buildAgentGraph(wf) {
     }
     const node = map.get(owner);
     node.files.push(act);
-    if (!node.activeFile && act.file_path) {
+    if (!node.hasExplicitActiveFile && act.file_path) {
       node.activeFile = act.file_path;
       node.activeAction = act.action || 'read';
     }
@@ -2646,6 +2648,7 @@ function panCameraBy(deltaX, deltaY, animate = false, panOmega = CAM_WHEEL_PAN_O
 }
 
 function setZoom(delta) {
+  manualViewportAnchor = null;
   pauseFollowTemporarily();
   const rect = canvasArea.getBoundingClientRect();
   const baseZoom = cameraSpring.active ? cameraSpring.tz : zoom;
@@ -2668,6 +2671,7 @@ function computeFitScale() {
 
 function fitView(userInitiated = false, animate = Boolean(userInitiated)) {
   if (userInitiated) {
+    manualViewportAnchor = null;
     recentSelectionFocus = null;
     pauseFollowTemporarily();
   }
@@ -2691,6 +2695,7 @@ let desktopRightOpen = readStoredPanelState(STORAGE_KEY_RIGHT_PANEL, true);
 let narrowLeftOpen = false;
 let narrowRightOpen = false;
 let panelLayoutTimer = null;
+let manualViewportAnchor = null;
 
 function isNarrowViewport() {
   return narrowViewportMql.matches;
@@ -2731,6 +2736,17 @@ function recenterCameraTarget(animate = true) {
   if (syncFollowCamera({ animate, force: true })) {
     return;
   }
+  if (manualViewportAnchor && performance.now() <= manualViewportAnchor.until) {
+    const cw = canvasArea.clientWidth;
+    const ch = canvasArea.clientHeight;
+    const nextPanX = cw / 2 - manualViewportAnchor.worldX * manualViewportAnchor.zoom;
+    const nextPanY = ch / 2 - manualViewportAnchor.worldY * manualViewportAnchor.zoom;
+    animateCameraTo(nextPanX, nextPanY, manualViewportAnchor.zoom, animate ? 160 : 0);
+    return;
+  }
+  if (!followMode || followManuallyDisabled) {
+    return;
+  }
   fitView(false, animate);
 }
 
@@ -2747,6 +2763,25 @@ function applyPanelStates({ recenter = false } = {}) {
   const narrow = isNarrowViewport();
   const leftOpen = narrow ? narrowLeftOpen : desktopLeftOpen;
   const rightOpen = narrow ? narrowRightOpen : desktopRightOpen;
+
+  if (recenter && !narrow && (!followMode || followManuallyDisabled)) {
+    const hasRecentSel = Boolean(recentSelectionFocus && performance.now() < recentSelectionFocus.until);
+    if (!hasRecentSel) {
+      const curZoom = (cameraSpring.active ? cameraSpring.tz : zoom) || 1;
+      const curPanX = cameraSpring.active ? cameraSpring.tx : panX;
+      const curPanY = cameraSpring.active ? cameraSpring.ty : panY;
+      const cw = canvasArea.clientWidth || 1;
+      const ch = canvasArea.clientHeight || 1;
+      manualViewportAnchor = {
+        worldX: (cw / 2 - curPanX) / curZoom,
+        worldY: (ch / 2 - curPanY) / curZoom,
+        zoom: curZoom,
+        until: performance.now() + 420,
+      };
+    }
+  } else if (!recenter) {
+    manualViewportAnchor = null;
+  }
 
   appEl.classList.toggle('sidebar-closed', !leftOpen);
   appEl.classList.toggle('insp-closed', !rightOpen);
@@ -2909,6 +2944,7 @@ canvasArea.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
   if (e.target.closest('.node-card, .canvas-controls')) return;
   suppressNextCanvasClick = false;
+  manualViewportAnchor = null;
   recentSelectionFocus = null;
   cancelCameraTween();
   pauseFollowTemporarily();
@@ -2953,6 +2989,7 @@ canvasArea.addEventListener('click', (e) => {
 
 canvasArea.addEventListener('wheel', (e) => {
   e.preventDefault();
+  manualViewportAnchor = null;
   recentSelectionFocus = null;
   pauseFollowTemporarily();
   const modeScale = e.deltaMode === 1 ? 28 : (e.deltaMode === 2 ? 400 : 1);
@@ -3956,6 +3993,7 @@ function clearCardSelection() {
   if (hadSelection) {
     updateSelection();
   }
+  renderInspector(lastRenderedNodes, getSelectedWorkflow());
   const isRightOpen = isNarrowViewport() ? narrowRightOpen : desktopRightOpen;
   if (isRightOpen) {
     setRightPanelOpen(false, { recenter: false });
@@ -4031,6 +4069,20 @@ function renderInspector(nodes, wf) {
     if (bodyEl.dataset.inspHtml !== emptyHtml) {
       bodyEl.innerHTML = emptyHtml;
       bodyEl.dataset.inspHtml = emptyHtml;
+    }
+    return;
+  }
+
+  if (selectionClearedByUser && !selectedAgentId) {
+    inspNameEl.textContent = 'Chưa chọn card';
+    inspStatusEl.textContent = 'None';
+    inspStatusEl.style.background = 'var(--bg-cell)';
+    inspStatusEl.style.color = 'var(--label-3)';
+    triggerInspectorMicroFade(bodyEl, `${wf.id}::cleared`);
+    const clearedHtml = '<div class="grouped-empty">Chọn một card trên đồ thị để xem chi tiết bước, tệp và logs.</div>';
+    if (bodyEl.dataset.inspHtml !== clearedHtml) {
+      bodyEl.innerHTML = clearedHtml;
+      bodyEl.dataset.inspHtml = clearedHtml;
     }
     return;
   }
@@ -4245,10 +4297,10 @@ function computeGraphSignature(wf) {
     if (k.startsWith(`${wf.id}::`)) expandEntries.push(`${k}=${v ? 1 : 0}`);
   });
   const agentSummary = Object.values(wf.agents || {})
-    .map(a => `${a.name}:${a.status || ''}:${a.active_file || ''}:${a.active_action || ''}:${a.parent || ''}`)
+    .map(a => `${a.name}:${a.status || ''}:${a.current_step_title || ''}:${a.current_detail || ''}:${a.active_file || ''}:${a.active_action || ''}:${a.parent || ''}`)
     .join('|');
   const stepSummary = (wf.steps || [])
-    .map(s => `${s.id}:${s.status}:${s.agent || ''}:${s.active_file || ''}:${s.file_action || ''}:${s.detail || ''}`)
+    .map(s => `${s.id}:${s.title || ''}:${s.status}:${s.agent || ''}:${s.active_file || ''}:${s.file_action || ''}:${s.detail || ''}`)
     .join('|');
   const acts = wf.file_activities || [];
   const lastActId = acts.length ? (acts[acts.length - 1].id || acts.length) : '';
@@ -4359,6 +4411,35 @@ window.addEventListener('resize', () => {
   }
 });
 
+let stateFetchGen = 0;
+let stateFetchAbort = null;
+let hasSseState = false;
+
+function fetchLatestStateSnapshot({ isInitial = false } = {}) {
+  const gen = ++stateFetchGen;
+  if (stateFetchAbort) {
+    try { stateFetchAbort.abort(); } catch (_) {}
+    stateFetchAbort = null;
+  }
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  stateFetchAbort = ctrl;
+  const opts = ctrl ? { signal: ctrl.signal } : undefined;
+  return fetch('/api/state', opts)
+    .then(r => (r && typeof r.json === 'function' ? r.json() : null))
+    .then((fullData) => {
+      if (gen !== stateFetchGen) return;
+      if (isInitial && hasSseState) return;
+      if (fullData && Array.isArray(fullData.workflows)) {
+        applySnapshotPayload(fullData);
+        renderAll();
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (stateFetchAbort === ctrl) stateFetchAbort = null;
+    });
+}
+
 function applySnapshotPayload(payload) {
   if (!payload || typeof payload !== 'object') return;
   if (payload.type === 'workflow_delta' && payload.workflow) {
@@ -4377,15 +4458,7 @@ function applySnapshotPayload(payload) {
         }
       });
       if (missingKnownWf) {
-        fetch('/api/state')
-          .then(r => r.json())
-          .then((fullData) => {
-            if (fullData && Array.isArray(fullData.workflows)) {
-              currentSnapshot = fullData;
-              renderAll();
-            }
-          })
-          .catch(() => {});
+        fetchLatestStateSnapshot({ isInitial: false });
       }
     } else {
       nextWorkflows = Array.from(byId.values());
@@ -4404,19 +4477,25 @@ function applySnapshotPayload(payload) {
 }
 
 // Initial fetch + SSE live stream
-fetch('/api/state')
-  .then(r => r.json())
-  .then(data => {
-    applySnapshotPayload(data);
-    renderAll();
-  })
-  .catch(() => {});
+fetchLatestStateSnapshot({ isInitial: true });
 
 const evtSource = new EventSource('/events');
 evtSource.onmessage = (event) => {
+  let parsed;
+  try {
+    parsed = JSON.parse(event.data);
+  } catch (_) {
+    return;
+  }
+  hasSseState = true;
+  stateFetchGen += 1;
+  if (stateFetchAbort) {
+    try { stateFetchAbort.abort(); } catch (_) {}
+    stateFetchAbort = null;
+  }
   connPillEl.textContent = 'Live';
   connPillEl.classList.remove('offline');
-  applySnapshotPayload(JSON.parse(event.data));
+  applySnapshotPayload(parsed);
   renderAll();
 };
 evtSource.onerror = () => {

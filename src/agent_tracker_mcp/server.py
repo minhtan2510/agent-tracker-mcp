@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import http.client
 import json
 import os
@@ -12,6 +13,7 @@ import urllib.error
 import urllib.request
 import uuid
 import webbrowser
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata
 from pathlib import Path
@@ -25,6 +27,7 @@ DEFAULT_DISPLAY_HOST = "agent-tracker.localhost"
 DEFAULT_PORT = 8765
 DEFAULT_SSE_HEARTBEAT = 15.0
 MAX_POST_BODY_BYTES = 2 * 1024 * 1024
+_MAX_IDEMPOTENCY_CACHE = 256
 GITHUB_COMMIT_API = "https://api.github.com/repos/minhtan2510/agent-tracker-mcp/commits/main"
 UPDATE_COMMAND = "uv cache clean --force agent-tracker-mcp"
 
@@ -113,6 +116,8 @@ class TrackerRuntime:
         self._clients_lock = threading.Lock()
         self._broadcast_lock = threading.Lock()
         self._update_lock = threading.Lock()
+        self._idempotency_lock = threading.Lock()
+        self._rpc_idempotency_cache: OrderedDict[str, tuple[str, Any]] = OrderedDict()
         self._rpc_lock = threading.Lock()
         self._rpc_conn: http.client.HTTPConnection | None = None
         self._sse_clients: list[queue.Queue[str | None]] = []
@@ -298,6 +303,48 @@ class TrackerRuntime:
                 return params[key]
         return default
 
+    @staticmethod
+    def _parse_int_param(value: Any, field_name: str, *, required: bool = False) -> int | None:
+        """Validate and parse an optional/required integer parameter without bool coercion."""
+        if value is None:
+            if required:
+                raise ValueError(f"Missing required integer parameter '{field_name}'.")
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            raise ValueError(f"Parameter '{field_name}' must be an integer.")
+        try:
+            return int(value)
+        except ValueError as exc:
+            raise ValueError(f"Parameter '{field_name}' must be an integer.") from exc
+
+    def _close_rpc_conn_unlocked(self) -> None:
+        """Close and clear the cached persistent HTTP connection (caller holds _rpc_lock)."""
+        if self._rpc_conn is not None:
+            self._rpc_conn.close()
+            self._rpc_conn = None
+
+    def _dispatch_rpc_idempotent(
+        self,
+        action: str,
+        params: dict[str, Any],
+        request_id: str | None = None,
+    ) -> Any:
+        """Execute an RPC action locally, deduplicating retries with the same request_id."""
+        if request_id:
+            with self._idempotency_lock:
+                cached = self._rpc_idempotency_cache.get(request_id)
+                if cached is not None and cached[0] == action:
+                    self._rpc_idempotency_cache.move_to_end(request_id)
+                    return copy.deepcopy(cached[1])
+        result = self._dispatch_local(action, params)
+        if request_id:
+            with self._idempotency_lock:
+                self._rpc_idempotency_cache[request_id] = (action, copy.deepcopy(result))
+                self._rpc_idempotency_cache.move_to_end(request_id)
+                while len(self._rpc_idempotency_cache) > _MAX_IDEMPOTENCY_CACHE:
+                    self._rpc_idempotency_cache.popitem(last=False)
+        return result
+
     def _dispatch_local(self, action: str, params: dict[str, Any]) -> Any:
         """Execute a store action locally and broadcast SSE updates when mutated."""
         pick = self._pick
@@ -314,9 +361,11 @@ class TrackerRuntime:
             )
             result: Any = {"workflow_id": wf_id, "workflow": summary}
         elif action == "update_step":
+            step_idx = self._parse_int_param(pick(params, "step_index", "i"), "step_index", required=True)
+            assert step_idx is not None
             result = self.store.update_step(
                 workflow_id=pick(params, "workflow_id", "wf"),
-                step_index=int(pick(params, "step_index", "i")),
+                step_index=step_idx,
                 status=pick(params, "status", "s"),
                 detail=pick(params, "detail", "d", default=""),
                 agent_name=pick(params, "agent_name", "ag", default=""),
@@ -325,7 +374,7 @@ class TrackerRuntime:
                 file_action=pick(params, "file_action", "a", default=""),
             )
         elif action == "report_file_activity":
-            step_idx = pick(params, "step_index", "i")
+            step_idx = self._parse_int_param(pick(params, "step_index", "i"), "step_index", required=False)
             result = self.store.report_file_activity(
                 workflow_id=pick(params, "workflow_id", "wf"),
                 agent_name=pick(params, "agent_name", "ag", default=""),
@@ -333,15 +382,15 @@ class TrackerRuntime:
                 file_path=pick(params, "file_path", "f"),
                 detail=pick(params, "detail", "d", default=""),
                 parent_agent=pick(params, "parent_agent", "pa", default=""),
-                step_index=int(step_idx) if step_idx is not None else None,
+                step_index=step_idx,
             )
         elif action == "add_step":
-            after_step = pick(params, "after_step", "after")
+            after_step = self._parse_int_param(pick(params, "after_step", "after"), "after_step", required=False)
             result = self.store.add_step(
                 workflow_id=pick(params, "workflow_id", "wf"),
                 title=pick(params, "title", "t"),
                 agent_name=pick(params, "agent_name", "ag", default=""),
-                after_step=int(after_step) if after_step is not None else None,
+                after_step=after_step,
             )
         elif action == "log_event":
             result = self.store.log_event(
@@ -499,18 +548,25 @@ class TrackerRuntime:
                         raise ValueError("JSON body must be an object")
                     if path == "/api/rpc":
                         action = req["action"]
+                        if not isinstance(action, str) or not action:
+                            raise ValueError("action must be a non-empty string")
                         params = req.get("params") or {}
                         if not isinstance(params, dict):
                             raise ValueError("params must be an object")
+                        raw_req_id = req.get("request_id")
+                        if raw_req_id is not None and (not isinstance(raw_req_id, str) or len(raw_req_id) > 128):
+                            raise ValueError("request_id must be a string <= 128 chars")
+                        request_id = raw_req_id
                     else:
                         action = "report_file_activity"
                         params = req
+                        request_id = None
                 except (UnicodeDecodeError, json.JSONDecodeError, KeyError, ValueError) as exc:
                     self._send_json(400, {"ok": False, "error": f"Bad request payload: {exc}"})
                     return
 
                 try:
-                    result = runtime._dispatch_local(action, params)
+                    result = runtime._dispatch_rpc_idempotent(action, params, request_id=request_id)
                 except (KeyError, IndexError, ValueError) as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
                     return
@@ -541,6 +597,8 @@ class TrackerRuntime:
             self.port = int(server.server_address[1])
             self._server = server
             self._is_hub = True
+            with self._rpc_lock:
+                self._close_rpc_conn_unlocked()
             self._server_thread = threading.Thread(
                 target=server.serve_forever,
                 name="agent-tracker-hub",
@@ -562,9 +620,7 @@ class TrackerRuntime:
         with self._lifecycle_lock:
             self._stop_event.set()
             with self._rpc_lock:
-                if self._rpc_conn is not None:
-                    self._rpc_conn.close()
-                    self._rpc_conn = None
+                self._close_rpc_conn_unlocked()
             with self._clients_lock:
                 for client_q in self._sse_clients:
                     try:
@@ -605,18 +661,29 @@ class TrackerRuntime:
             self._rpc_conn = None
         return resp.status, raw_resp
 
-    def _post_rpc_to_hub(self, action: str, params: dict[str, Any]) -> Any:
+    def _post_rpc_to_hub(
+        self,
+        action: str,
+        params: dict[str, Any],
+        *,
+        request_id: str | None = None,
+    ) -> Any:
         """Forward an RPC call to an existing Hub process using a persistent HTTP connection."""
-        body = json.dumps({"action": action, "params": params}, ensure_ascii=False).encode("utf-8")
+        rpc_envelope: dict[str, Any] = {"action": action, "params": params}
+        if request_id:
+            rpc_envelope["request_id"] = request_id
+        body = json.dumps(rpc_envelope, ensure_ascii=False).encode("utf-8")
         with self._rpc_lock:
             try:
                 status, raw_resp = self._send_rpc_once(body)
             except (http.client.HTTPException, ConnectionError, OSError):
                 # Persistent keep-alive socket may have gone stale; reconnect once before failing over.
-                if self._rpc_conn is not None:
-                    self._rpc_conn.close()
-                    self._rpc_conn = None
-                status, raw_resp = self._send_rpc_once(body)
+                self._close_rpc_conn_unlocked()
+                try:
+                    status, raw_resp = self._send_rpc_once(body)
+                except (http.client.HTTPException, ConnectionError, OSError):
+                    self._close_rpc_conn_unlocked()
+                    raise
 
         if status >= 400:
             try:
@@ -638,11 +705,12 @@ class TrackerRuntime:
         if self._is_hub:
             return self._dispatch_local(action, payload)
 
+        request_id = uuid.uuid4().hex
         try:
-            return self._post_rpc_to_hub(action, payload)
+            return self._post_rpc_to_hub(action, payload, request_id=request_id)
         except (urllib.error.URLError, http.client.HTTPException, ConnectionError, OSError):
             # Hub may have exited; attempt to promote this process to Hub.
             if self.start():
-                return self._dispatch_local(action, payload)
+                return self._dispatch_rpc_idempotent(action, payload, request_id=request_id)
             # Another sibling process won the Hub race; retry RPC once.
-            return self._post_rpc_to_hub(action, payload)
+            return self._post_rpc_to_hub(action, payload, request_id=request_id)

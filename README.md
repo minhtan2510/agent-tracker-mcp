@@ -4,10 +4,10 @@ Real-time Node Graph and workflow progress dashboard MCP server for coding agent
 
 ## Features
 
-- **4-Layer Live Node Graph**: Visualizes `Main Agent` → `Subagent` → `Step` → `Activity` cards (`READ`, `EDIT`, `WRITE`, `SEARCH`, `RESEARCH`, `DELETE`) as an interactive SVG Bezier graph with animated dashed edges for active work and collapsible per-step activity branches.
+- **Bilateral Mirror Node Graph**: Visualizes `Subagent` trees (`.wing-left`) ← centered `Main Agent` hub → direct `Step` cards (`.wing-right`) with collapsible per-step `Activity` cards (`READ`, `EDIT`, `WRITE`, `SEARCH`, `RESEARCH`, `DELETE`) and animated SVG Bezier edges.
 - **Conversation Accordion Sidebar**: Groups related workflows by `conversation_id` (or automatically per runtime session) into collapsible sidebar sections.
 - **Granular File & Research Activity**: Tracks which agent is reading, editing, writing, searching, researching, or deleting files in real time via `update_step` and `report_file_activity`, with automatic step association and deduplication.
-- **Token- & Performance-Optimized**: Compact tool schemas/responses, auto-completion of prior running steps when advancing, compact state slicing, and zero-deepcopy SSE broadcasting (skipped automatically when no browser tabs are connected).
+- **Token- & Performance-Optimized**: Compact tool schemas/responses, auto-completion of prior running/pending steps when advancing, compact state slicing, and zero-deepcopy SSE delta broadcasting (skipped automatically when no browser tabs are connected).
 - **Multi-Session Hub/Client Runtime**: The first MCP process binds the HTTP/SSE server as the **Hub**; additional concurrent agent sessions automatically run in **Client** mode and forward RPCs to the same dashboard.
 - **Zero-Config Installer**: `agent-tracker-install` detects Antigravity, Cursor, and Claude Desktop configs, creates a `.bak` backup before merging, and installs a global `agent-tracker-dashboard` command.
 
@@ -42,7 +42,7 @@ When the `agent-tracker` MCP server is available, track progress for execution a
 
 ### Workflow
 1. **Start**: Call `init_workflow(t, st, ag?)` before the first action (`t`=task title, `st`=list of step titles, `ag`=default agent, default `"Main Agent"`), then immediately call `update_step(i=1, s="running", ...)` for step 1.
-2. **Track steps**: Call `update_step(i, s, d?, ag?, f?, a?, pa?)` with 1-based step index `i` and status `s` (`pending|running|done|error|skipped`). Setting a step to `"running"` only auto-completes prior `"running"` steps — never skip step 1 or leave earlier steps `"pending"` (mark unused steps `"skipped"`).
+2. **Track steps**: Call `update_step(i, s, d?, ag?, f?, a?, pa?)` with 1-based step index `i` and status `s` (`pending|running|done|error|skipped`). Setting a step to `"running"` auto-completes prior `"running"` and `"pending"` steps for the active/default agent — mark unused earlier steps `"skipped"` before advancing if needed.
 3. **File/research ops (Balanced)**: Pass the step's primary file/query via `f` and action `a` (`read|edit|write|search|research|delete`) directly in `update_step`. Call `report_file_activity(ag, a, f, d?, pa?, i?)` only for additional notable files/ops in the same step (do not spam trivial reads).
 4. **Subagents & changes**: For delegated work, pass `ag="<Role>"` and `pa="Main Agent"`. Use `add_step(t, ag?, after?)` for newly discovered steps and `log_event(m, lv?, ag?)` (`info|success|warn|error`) only for key warnings/errors.
 5. **Finish**: Always call `finish_workflow(s="done"|"error", d?)` before your final reply.
@@ -139,7 +139,7 @@ agent-tracker-mcp/
 | Tool | Description | Key Arguments |
 | :--- | :--- | :--- |
 | `init_workflow` | Initialize a new workflow and return a compact `ok <id>` response | `t`, `st`, `ag` |
-| `update_step` | Update step status (auto-completes prior running steps), agent role, and active file | `i`, `s`, `d`, `ag`, `f`, `a`, `pa` |
+| `update_step` | Update step status (auto-completes prior running/pending steps), agent role, and active file | `i`, `s`, `d`, `ag`, `f`, `a`, `pa` |
 | `report_file_activity` | Log granular file/research ops (`read`, `edit`, `write`, `search`, `research`, `delete`) | `ag`, `a`, `f`, `d`, `pa`, `i` |
 | `add_step` | Dynamically insert a new pending step into the workflow | `t`, `ag`, `after` |
 | `log_event` | Append a structured event (`info`, `success`, `warn`, `error`) | `m`, `lv`, `ag` |
@@ -157,6 +157,7 @@ Customize runtime behavior via environment variables in your MCP server `env` bl
 | `AGENT_TRACKER_PORT` | `8765` | Port for the Hub HTTP/SSE server |
 | `AGENT_TRACKER_SSE_HEARTBEAT` | `15.0` | SSE keep-alive ping interval in seconds (minimum `1.0`) |
 | `AGENT_TRACKER_OPEN_BROWSER` | *(unset)* | Set to `1`, `true`, or `yes` to auto-open the dashboard on Hub start |
+| `AGENT_TRACKER_SKIP_UPDATE_CHECK` | *(unset)* | Set to `1`, `true`, or `yes` to disable the startup GitHub commit check |
 
 > [!IMPORTANT]
 > If you change `AGENT_TRACKER_PORT` or `AGENT_TRACKER_DISPLAY_HOST`, export the same variables in your shell so `agent-tracker-dashboard` opens the matching URL.
