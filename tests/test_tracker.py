@@ -1956,6 +1956,40 @@ class SwarmAndSubagentWorkflowTests(unittest.TestCase):
         self.assertIn("invoke_subagent", AGENT_TRACKER_RULES_BLOCK)
         self.assertIn("/swarm", AGENT_TRACKER_RULES_BLOCK)
 
+    def test_mcp_instructions_and_strict_rules_block(self) -> None:
+        import agent_tracker_mcp as mcp_mod
+
+        self.assertTrue(mcp_mod.MCP_SERVER_INSTRUCTIONS)
+        self.assertEqual(mcp_mod.mcp.instructions, mcp_mod.MCP_SERVER_INSTRUCTIONS)
+        self.assertIn("init_workflow(t, st)", mcp_mod.MCP_SERVER_INSTRUCTIONS)
+        self.assertIn("finish_workflow", mcp_mod.MCP_SERVER_INSTRUCTIONS)
+        self.assertIn("MUST call `init_workflow(t, st, ag?)`", AGENT_TRACKER_RULES_BLOCK)
+        self.assertIn("zero tool calls", AGENT_TRACKER_RULES_BLOCK)
+        self.assertIn("do not silently disable tracking", AGENT_TRACKER_RULES_BLOCK)
+
+    def test_build_server_entry_resolves_uv_on_darwin(self) -> None:
+        with mock.patch("agent_tracker_mcp.installer.platform.system", return_value="Darwin"):
+            with mock.patch(
+                "agent_tracker_mcp.installer.shutil.which",
+                return_value="/opt/homebrew/bin/uv",
+            ):
+                entry = build_server_entry(local=False)
+        self.assertEqual(entry["command"], "/opt/homebrew/bin/uv")
+
+        with mock.patch("agent_tracker_mcp.installer.platform.system", return_value="Darwin"):
+            with mock.patch("agent_tracker_mcp.installer.shutil.which", return_value=None):
+                with mock.patch("pathlib.Path.is_file", return_value=False):
+                    entry_fallback = build_server_entry(local=False)
+        self.assertEqual(entry_fallback["command"], "uv")
+
+        with mock.patch("agent_tracker_mcp.installer.platform.system", return_value="Linux"):
+            with mock.patch(
+                "agent_tracker_mcp.installer.shutil.which",
+                return_value="/usr/local/bin/uv",
+            ):
+                entry_linux = build_server_entry(local=False)
+        self.assertEqual(entry_linux["command"], "uv")
+
 
 if __name__ == "__main__":
     unittest.main()

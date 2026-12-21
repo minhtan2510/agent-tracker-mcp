@@ -23,7 +23,7 @@ RULES_END_MARKER = "<!-- AGENT_TRACKER_END -->"
 AGENT_TRACKER_RULES_BLOCK = """<!-- AGENT_TRACKER_START -->
 ## Agent Tracker (MCP)
 
-When the `agent-tracker` MCP server is available, track progress for execution and multi-step tasks (coding, debugging, refactoring, running commands, multi-file research). Skip tracking for short Q&A, theory questions, or single-step lookups.
+When the `agent-tracker` MCP server is available, you MUST call `init_workflow(t, st, ag?)` as your **very first tool call** before reading/editing files, running commands, or invoking subagents on ANY task that uses tools (coding, debugging, refactoring, research, shell commands). Only skip tracking when answering purely from text with zero tool calls.
 
 ### Workflow
 1. **Start**: Call `init_workflow(t, st, ag?)` before the first action (`t`=task title, `st`=list of step titles, `ag`=default agent, default `"Main Agent"`), then immediately call `update_step(i=1, s="running", ...)` for step 1.
@@ -34,7 +34,7 @@ When the `agent-tracker` MCP server is available, track progress for execution a
 
 ### Rules
 - Use the exact short parameter names above (`t`, `st`, `i`, `s`, `d`, `ag`, `f`, `a`, `pa`, `m`, `lv`, `after`, `wf`) when calling `agent-tracker` tools.
-- Never let a tracker failure block the user's task; if a tracker call fails, continue normally.
+- Never let a tracker failure block the user's task; if a tracker call fails, briefly note the exact error in one line and continue the task (do not silently disable tracking for later turns).
 <!-- AGENT_TRACKER_END -->"""
 
 _LAUNCHER_PY = '''#!/usr/bin/env python3
@@ -82,6 +82,23 @@ def detect_mcp_clients() -> list[tuple[str, Path, bool]]:
     return [(label, path, path.exists()) for label, path in candidates]
 
 
+def _resolve_uv_command() -> str:
+    """Resolve `uv` executable path, preferring absolute path on macOS GUI apps."""
+    if platform.system() != "Darwin":
+        return "uv"
+    found = shutil.which("uv")
+    if found:
+        return found
+    for candidate in (
+        Path("/opt/homebrew/bin/uv"),
+        Path("/usr/local/bin/uv"),
+        Path.home() / ".local" / "bin" / "uv",
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return "uv"
+
+
 def build_server_entry(local: bool = False, repo_url: str = DEFAULT_REPO_URL) -> dict[str, Any]:
     """Build the mcpServers['agent-tracker'] entry."""
     if local:
@@ -92,7 +109,7 @@ def build_server_entry(local: bool = False, repo_url: str = DEFAULT_REPO_URL) ->
         return {"command": command}
 
     return {
-        "command": "uv",
+        "command": _resolve_uv_command(),
         "args": [
             "run",
             "--with",

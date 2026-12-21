@@ -17,7 +17,15 @@ from agent_tracker_mcp.state import (
     VALID_WORKFLOW_STATUSES,
 )
 
-mcp = MCPServer("agent-tracker")
+MCP_SERVER_INSTRUCTIONS = (
+    "Track execution on ANY task that invokes tools: call init_workflow(t, st) as the "
+    "first tool call before reading/editing files or running commands, update step status "
+    "with update_step(i, s, ...) as you progress, and call finish_workflow(s='done'|'error') "
+    "before your final reply. Skip only for pure text answers with zero tool calls. "
+    "If a tracker call fails, report the error briefly in one line and continue the task."
+)
+
+mcp = MCPServer("agent-tracker", instructions=MCP_SERVER_INSTRUCTIONS)
 runtime = TrackerRuntime()
 
 _session_lock = threading.Lock()

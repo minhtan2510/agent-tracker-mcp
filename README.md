@@ -38,7 +38,7 @@ When installing for **Antigravity**, `agent-tracker-install` automatically appen
 <!-- AGENT_TRACKER_START -->
 ## Agent Tracker (MCP)
 
-When the `agent-tracker` MCP server is available, track progress for execution and multi-step tasks (coding, debugging, refactoring, running commands, multi-file research). Skip tracking for short Q&A, theory questions, or single-step lookups.
+When the `agent-tracker` MCP server is available, you MUST call `init_workflow(t, st, ag?)` as your **very first tool call** before reading/editing files, running commands, or invoking subagents on ANY task that uses tools (coding, debugging, refactoring, research, shell commands). Only skip tracking when answering purely from text with zero tool calls.
 
 ### Workflow
 1. **Start**: Call `init_workflow(t, st, ag?)` before the first action (`t`=task title, `st`=list of step titles, `ag`=default agent, default `"Main Agent"`), then immediately call `update_step(i=1, s="running", ...)` for step 1.
@@ -49,7 +49,7 @@ When the `agent-tracker` MCP server is available, track progress for execution a
 
 ### Rules
 - Use the exact short parameter names above (`t`, `st`, `i`, `s`, `d`, `ag`, `f`, `a`, `pa`, `m`, `lv`, `after`, `wf`) when calling `agent-tracker` tools.
-- Never let a tracker failure block the user's task; if a tracker call fails, continue normally.
+- Never let a tracker failure block the user's task; if a tracker call fails, briefly note the exact error in one line and continue the task (do not silently disable tracking for later turns).
 <!-- AGENT_TRACKER_END -->
 ```
 
@@ -105,6 +105,55 @@ agent-tracker-dashboard
 
 > [!NOTE]
 > Make sure `~/.local/bin` is in your `PATH` to invoke `agent-tracker-dashboard` from anywhere, or run `uv run agent-tracker-dashboard` from the repository directory.
+
+## Update & Uninstall
+
+### Update
+
+1. **GitHub `uv` mode (default)** — clear the cached package and reload/restart your MCP client so it pulls the latest commit:
+
+```bash
+uv cache clean --force agent-tracker-mcp
+```
+
+2. **Refresh Agent Tracker rules & launcher** — re-run the installer with `--force` to update `~/.gemini/GEMINI.md` and the `agent-tracker-dashboard` launcher (a `.bak` backup is preserved; pass `--no-rules` or `--no-launcher` to skip either part):
+
+```bash
+uvx --from git+https://github.com/minhtan2510/agent-tracker-mcp agent-tracker-install --force
+```
+
+3. **Local dev install** — pull the latest changes and re-sync your virtual environment, then reload/restart your MCP client:
+
+```bash
+git pull && uv sync
+```
+
+### Uninstall
+
+There is currently no `agent-tracker-uninstall` CLI command. Remove the integration manually:
+
+1. **Remove the MCP server entry** — delete the `"agent-tracker"` object from `mcpServers` in your client config (or restore from the `.bak` backup created during install):
+   - **Antigravity**: `~/.gemini/config/mcp_config.json`
+   - **Cursor**: `~/.cursor/mcp.json`
+   - **Claude Desktop**:
+     - Linux: `~/.config/Claude/claude_desktop_config.json`
+     - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+     - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+
+2. **Remove the global dashboard launcher**:
+   - **Linux / macOS**: `rm -f ~/.local/bin/agent-tracker-dashboard`
+   - **Windows**: delete `agent-tracker-dashboard.cmd` and `agent-tracker-dashboard.py` from `%USERPROFILE%\.local\bin`
+
+3. **Remove the Agent Tracker rules block** — delete everything from `<!-- AGENT_TRACKER_START -->` through `<!-- AGENT_TRACKER_END -->` in `~/.gemini/GEMINI.md` (or in `.cursorrules` / `CLAUDE.md` if you added it manually).
+
+4. **Clear the `uv` cache and reload your MCP client**:
+
+```bash
+uv cache clean --force agent-tracker-mcp
+```
+
+> [!NOTE]
+> If you used a local clone (`--local`), you can also delete the cloned repository directory once the MCP config entry is removed.
 
 ## Architecture
 
