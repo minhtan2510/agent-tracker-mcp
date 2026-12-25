@@ -177,9 +177,6 @@ class WorkflowStore:
         for step in steps:
             if step["status"] == "running" and step["agent"] == agent_name:
                 return step["id"]
-        for step in steps:
-            if step["status"] == "running":
-                return step["id"]
         return None
 
     def _append_file_activity_unlocked(
@@ -407,7 +404,6 @@ class WorkflowStore:
             step = steps[step_index - 1]
             prev_status = step["status"]
             prev_owner = step["agent"]
-            default_agent = workflow.get("default_agent", DEFAULT_AGENT_NAME)
             target_agent = (
                 self._resolve_agent_name_unlocked(workflow, agent_name)
                 if agent_name
@@ -416,13 +412,10 @@ class WorkflowStore:
             affected_agents: set[str] = {prev_owner}
 
             if status == "running":
-                # Auto-complete earlier steps for the same agent or default root agent so
-                # distinct subagents can run concurrently without prematurely closing each other.
+                # Auto-complete earlier steps only for the same agent so concurrent
+                # subagents never prematurely close Main Agent's coordinating step.
                 for prev_step in steps[: step_index - 1]:
-                    if prev_step["status"] in ("running", "pending") and prev_step["agent"] in (
-                        target_agent,
-                        default_agent,
-                    ):
+                    if prev_step["status"] in ("running", "pending") and prev_step["agent"] == target_agent:
                         _close_step(prev_step, "done", now_ts, now_str)
                         affected_agents.add(prev_step["agent"])
 
@@ -643,6 +636,55 @@ class WorkflowStore:
                 ts=now_str,
             )
             return copy.deepcopy(entry)
+
+    def set_agent_status(
+        self,
+        workflow_id: str | None,
+        agent_name: str,
+        status: str,
+        parent_agent: str = "",
+        detail: str = "",
+    ) -> dict[str, Any]:
+        """Register or update an agent node's status without creating a workflow step."""
+        if not isinstance(agent_name, str) or not agent_name.strip():
+            raise ValueError("agent_name must be a non-empty string.")
+        if not isinstance(parent_agent, str) or not isinstance(detail, str):
+            raise ValueError("parent_agent and detail must be strings.")
+        if not isinstance(status, str):
+            raise ValueError("status must be a string.")
+        normalized_status = status.strip().lower()
+        if normalized_status not in VALID_STEP_STATUSES:
+            raise ValueError(
+                f"Invalid status '{normalized_status}'. Must be one of {VALID_STEP_STATUSES}."
+            )
+
+        now_str = _now_str()
+        clean_detail = detail.strip()
+        with self._lock:
+            workflow = self._resolve_workflow_unlocked(workflow_id)
+            agent_rec = self._ensure_agent_unlocked(
+                workflow,
+                agent_name,
+                parent_agent=parent_agent,
+                ts=now_str,
+            )
+            agent_rec["status"] = normalized_status
+            agent_rec["updated_at"] = now_str
+            if clean_detail:
+                agent_rec["current_detail"] = clean_detail
+            workflow["updated_at"] = now_str
+
+            msg = f"Agent {agent_rec['name']} -> {normalized_status.upper()}"
+            if clean_detail:
+                msg = f"{msg}: {clean_detail}"
+            self._append_log(
+                workflow,
+                msg,
+                level=_status_to_log_level(normalized_status),
+                agent_name=agent_rec["name"],
+                ts=now_str,
+            )
+            return copy.deepcopy(agent_rec)
 
     def finish_workflow(
         self,

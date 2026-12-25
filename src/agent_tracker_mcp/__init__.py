@@ -22,6 +22,8 @@ MCP_SERVER_INSTRUCTIONS = (
     "first tool call before reading/editing files or running commands, update step status "
     "with update_step(i, s, ...) as you progress, and call finish_workflow(s='done'|'error') "
     "before your final reply. Skip only for pure text answers with zero tool calls. "
+    "For subagents or /swarm workers, call set_agent_status(ag, s, pa='Main Agent', d?, wf?) "
+    "to register/update each worker (or pass wf='<wf_id>' and pa='<Parent>' in worker prompts). "
     "If a tracker call fails, report the error briefly in one line and continue the task."
 )
 
@@ -237,6 +239,40 @@ def add_step(
         return f"err: {exc}"
 
     return f"ok #{step['id']}"
+
+
+@mcp.tool()
+def set_agent_status(
+    ag: str,
+    s: str,
+    pa: str = "",
+    d: str = "",
+    wf: str = "",
+) -> str:
+    """Register or update an agent node without creating a step. ag=agent, s=pending|running|done|error|skipped, pa=parent, d=detail, wf=optional workflow_id."""
+    _ensure_started()
+    if not ag.strip():
+        return "err: ag empty"
+    normalized_status = s.strip().lower()
+    if normalized_status not in VALID_STEP_STATUSES:
+        return f"err: s must be one of {VALID_STEP_STATUSES}"
+
+    target_wf_id = _resolve_target_workflow_id(wf)
+    try:
+        runtime.call(
+            "set_agent_status",
+            {
+                "wf": target_wf_id,
+                "ag": ag,
+                "s": normalized_status,
+                "pa": pa,
+                "d": d,
+            },
+        )
+    except Exception as exc:
+        return f"err: {exc}"
+
+    return "ok"
 
 
 @mcp.tool()

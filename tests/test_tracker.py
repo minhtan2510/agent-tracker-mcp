@@ -342,16 +342,16 @@ class WorkflowStoreTests(unittest.TestCase):
         act_explicit = store.report_file_activity(wf_id, "WorkerA", "read", "spec.md", step_index=4)
         self.assertEqual(act_explicit["step_id"], 4)
         time.sleep(0.01)
-        # Advancing to step 3 with WorkerB must auto-complete Main Agent's step 1,
-        # while WorkerA's concurrent step 2 remains running in parallel.
+        # Advancing to step 3 with WorkerB must leave Main Agent's coordinating step 1
+        # and WorkerA's concurrent step 2 running in parallel.
         store.update_step(wf_id, 3, "running", "Working on 3", agent_name="WorkerB")
         # Advancing WorkerB to step 4 must auto-complete WorkerB's own prior step 3.
         store.update_step(wf_id, 4, "running", "Working on 4", agent_name="WorkerB")
 
         state = store.get_workflow_state(wf_id)
         self.assertIsNotNone(state)
-        self.assertEqual(state["steps"][0]["status"], "done")
-        self.assertIsNotNone(state["steps"][0]["duration_sec"])
+        self.assertEqual(state["steps"][0]["status"], "running")
+        self.assertIsNone(state["steps"][0]["duration_sec"])
         self.assertEqual(state["steps"][1]["status"], "running")
         self.assertEqual(state["steps"][2]["status"], "done")
         self.assertEqual(state["steps"][3]["status"], "running")
@@ -417,15 +417,22 @@ class WorkflowStoreTests(unittest.TestCase):
         self.assertEqual(after_reassign["agents"]["AgentA"]["status"], "pending")
         self.assertEqual(after_reassign["agents"]["AgentB"]["status"], "running")
 
-        # BE-05 part 2: Auto-closing a prior step of an agent with an errored step preserves error.
+        # BE-05 part 2: Starting a subagent step leaves Main Agent's running step open;
+        # closing Main Agent's running step preserves error status from step 1.
         store.update_step(wf_id, 1, "error", "Root failed", agent_name="Main Agent")
         store.update_step(wf_id, 2, "running", "Root step 2", agent_name="Main Agent")
         store.update_step(wf_id, 3, "running", "SubC runs", agent_name="SubC")
-        after_autoclose = store.get_workflow_state(wf_id)
-        assert after_autoclose is not None
-        self.assertEqual(after_autoclose["steps"][1]["status"], "done")
-        self.assertEqual(after_autoclose["agents"]["Main Agent"]["status"], "error")
-        self.assertEqual(after_autoclose["agents"]["SubC"]["status"], "running")
+        after_sub = store.get_workflow_state(wf_id)
+        assert after_sub is not None
+        self.assertEqual(after_sub["steps"][1]["status"], "running")
+        self.assertEqual(after_sub["agents"]["Main Agent"]["status"], "running")
+        self.assertEqual(after_sub["agents"]["SubC"]["status"], "running")
+
+        store.update_step(wf_id, 2, "done", "Root step 2 finished", agent_name="Main Agent")
+        after_root_done = store.get_workflow_state(wf_id)
+        assert after_root_done is not None
+        self.assertEqual(after_root_done["steps"][1]["status"], "done")
+        self.assertEqual(after_root_done["agents"]["Main Agent"]["status"], "error")
 
     def test_mcp_tool_compact_responses(self) -> None:
         import agent_tracker_mcp as mcp_mod
@@ -1965,7 +1972,102 @@ class SwarmAndSubagentWorkflowTests(unittest.TestCase):
         self.assertIn("finish_workflow", mcp_mod.MCP_SERVER_INSTRUCTIONS)
         self.assertIn("MUST call `init_workflow(t, st, ag?)`", AGENT_TRACKER_RULES_BLOCK)
         self.assertIn("zero tool calls", AGENT_TRACKER_RULES_BLOCK)
+        self.assertIn("set_agent_status", AGENT_TRACKER_RULES_BLOCK)
+        self.assertIn("set_agent_status", mcp_mod.MCP_SERVER_INSTRUCTIONS)
         self.assertIn("do not silently disable tracking", AGENT_TRACKER_RULES_BLOCK)
+
+    def test_set_agent_status_and_stepless_activity_isolation(self) -> None:
+        import agent_tracker_mcp as mcp_mod
+
+        store = WorkflowStore()
+        wf_id, _ = store.init_workflow("Swarm Coord", ["Coordinate"], "Main Agent")
+        store.update_step(wf_id, 1, "running", "Dispatching workers")
+
+        created = store.set_agent_status(
+            wf_id,
+            agent_name="parser",
+            status="running",
+            parent_agent="Main Agent",
+            detail="Scanning parser.py",
+        )
+        self.assertEqual(created["name"], "parser")
+        self.assertEqual(created["parent"], "Main Agent")
+        self.assertEqual(created["status"], "running")
+        self.assertEqual(created["current_detail"], "Scanning parser.py")
+
+        act = store.report_file_activity(
+            wf_id,
+            agent_name="parser",
+            action="read",
+            file_path="src/parser.py",
+            detail="Checking AST",
+            parent_agent="Main Agent",
+        )
+        # Stepless subagent activity must not attach to Main Agent's running step.
+        self.assertIsNone(act["step_id"])
+
+        updated = store.set_agent_status(
+            wf_id,
+            agent_name="parser",
+            status="done",
+            detail="Parser complete",
+        )
+        self.assertEqual(updated["status"], "done")
+        self.assertEqual(updated["parent"], "Main Agent")
+        self.assertEqual(updated["current_detail"], "Parser complete")
+
+        # Main Agent's coordinating step remains running.
+        state = store.get_workflow_state(wf_id)
+        assert state is not None
+        self.assertEqual(state["steps"][0]["status"], "running")
+        self.assertEqual(state["agents"]["parser"]["status"], "done")
+
+        with self.assertRaises(ValueError):
+            store.set_agent_status(wf_id, "", "running")
+        with self.assertRaises(ValueError):
+            store.set_agent_status(wf_id, "parser", "invalid")
+
+        # Test via MCP tool + RPC runtime targeting explicit wf.
+        test_rt = TrackerRuntime(host="127.0.0.1", port=0)
+        prev_runtime = mcp_mod.runtime
+        prev_started = mcp_mod._runtime_started
+        prev_wf_id = mcp_mod._current_workflow_id
+        prev_announced = mcp_mod._url_announced
+        try:
+            test_rt.start()
+            mcp_mod.runtime = test_rt
+            mcp_mod._runtime_started = True
+            mcp_mod._url_announced = True
+
+            wf_out = mcp_mod.init_workflow("Coordinator", ["Dispatch"])
+            coord_wf = wf_out.split()[1]
+            self.assertEqual(
+                mcp_mod.set_agent_status(ag="verifier", s="running", pa="Main Agent", d="Checking diff", wf=coord_wf),
+                "ok",
+            )
+            self.assertEqual(mcp_mod.set_agent_status(ag="", s="running", wf=coord_wf), "err: ag empty")
+            self.assertTrue(
+                mcp_mod.set_agent_status(ag="verifier", s="bogus", wf=coord_wf).startswith("err: s must be one of")
+            )
+            self.assertEqual(
+                mcp_mod.set_agent_status(ag="verifier", s="done", d="All tests pass", wf=coord_wf),
+                "ok",
+            )
+            coord_state = test_rt.call("get_workflow_state", {"wf": coord_wf})
+            self.assertEqual(coord_state["agents"]["verifier"]["parent"], "Main Agent")
+            self.assertEqual(coord_state["agents"]["verifier"]["status"], "done")
+            self.assertEqual(coord_state["agents"]["verifier"]["current_detail"], "All tests pass")
+        finally:
+            test_rt.shutdown()
+            mcp_mod.runtime = prev_runtime
+            mcp_mod._runtime_started = prev_started
+            mcp_mod._current_workflow_id = prev_wf_id
+            mcp_mod._url_announced = prev_announced
+
+    def test_dashboard_stepless_subagent_activity_not_attached_to_main_step(self) -> None:
+        html = (Path(__file__).resolve().parent.parent / "src" / "agent_tracker_mcp" / "static" / "dashboard.html").read_text(encoding="utf-8")
+        self.assertNotIn("const anyRunning = rawSteps.find(s => s.status === 'running');", html)
+        self.assertNotIn("const chosen = runningOwned || anyRunning || lastOwned || rawSteps[0];", html)
 
     def test_build_server_entry_resolves_uv_on_darwin(self) -> None:
         with mock.patch("agent_tracker_mcp.installer.platform.system", return_value="Darwin"):

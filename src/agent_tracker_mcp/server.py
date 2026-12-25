@@ -41,6 +41,7 @@ _MUTATING_ACTIONS = {
     "add_step",
     "log_event",
     "report_file_activity",
+    "set_agent_status",
     "finish_workflow",
 }
 
@@ -405,6 +406,14 @@ class TrackerRuntime:
                 detail=pick(params, "detail", "d", default=""),
                 parent_agent=pick(params, "parent_agent", "pa", default=""),
                 step_index=step_idx,
+            )
+        elif action == "set_agent_status":
+            result = self.store.set_agent_status(
+                workflow_id=pick(params, "workflow_id", "wf"),
+                agent_name=pick(params, "agent_name", "ag", default=""),
+                status=pick(params, "status", "s"),
+                parent_agent=pick(params, "parent_agent", "pa", default=""),
+                detail=pick(params, "detail", "d", default=""),
             )
         elif action == "add_step":
             after_step = self._parse_int_param(pick(params, "after_step", "after"), "after_step", required=False)

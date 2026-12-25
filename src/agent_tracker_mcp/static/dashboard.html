@@ -2026,9 +2026,8 @@ function buildAgentGraph(wf) {
     if (!targetStepId || !stepById.has(targetStepId)) {
       const ownerName = act.agent || defaultAgent;
       const runningOwned = rawSteps.find(s => s.status === 'running' && s.agent === ownerName);
-      const anyRunning = rawSteps.find(s => s.status === 'running');
       const lastOwned = [...rawSteps].reverse().find(s => s.agent === ownerName);
-      const chosen = runningOwned || anyRunning || lastOwned || rawSteps[0];
+      const chosen = runningOwned || lastOwned || null;
       targetStepId = chosen ? chosen.id : null;
     }
     if (!targetStepId) return;
