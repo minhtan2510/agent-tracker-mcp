@@ -1652,8 +1652,8 @@
         <svg class="edges-layer" id="edges">
           <defs>
             <radialGradient id="hub-glow">
-              <stop offset="0%" stop-color="#409cff" stop-opacity="0.14"/>
-              <stop offset="55%" stop-color="#409cff" stop-opacity="0.03"/>
+              <stop offset="0%" stop-color="#409cff" stop-opacity="0.26"/>
+              <stop offset="55%" stop-color="#409cff" stop-opacity="0.10"/>
               <stop offset="100%" stop-color="#409cff" stop-opacity="0"/>
             </radialGradient>
           </defs>
@@ -4024,7 +4024,7 @@ function mountGraph(nodes, wfId = null) {
     let spot = activeHubSpotEl;
     if (!spot || !spot.isConnected) {
       spot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      spot.setAttribute('r', '220');
+      spot.setAttribute('r', '260');
       spot.setAttribute('fill', 'url(#hub-glow)');
       edgesSvg.insertBefore(spot, edgesSvg.querySelector(':scope > path, :scope > circle'));
     }
