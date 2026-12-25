@@ -2219,6 +2219,28 @@ class SwarmAndSubagentWorkflowTests(unittest.TestCase):
         self.assertIn("visibilitychange", html)
         self.assertIn("đóng các cửa sổ IDE/tiến trình cũ đang giữ port 8765 nếu có", html)
 
+    def test_dashboard_smooth_follow_overview_zoom(self) -> None:
+        html = (
+            Path(__file__).resolve().parent.parent
+            / "src"
+            / "agent_tracker_mcp"
+            / "static"
+            / "dashboard.html"
+        ).read_text(encoding="utf-8")
+        self.assertIn("const FOLLOW_OVERVIEW_DELAY_MS = 400;", html)
+        self.assertIn("const FOLLOW_OVERVIEW_ZOOM_DURATION_MS = 900;", html)
+        self.assertIn("const FOLLOW_OVERVIEW_EASE =", html)
+        self.assertIn("function clearFollowOverviewTimer()", html)
+        self.assertIn("function solveCubicBezierY(pts, progress)", html)
+        self.assertIn("function animateCameraOverviewTo(", html)
+        self.assertIn("cameraTween.active", html)
+        self.assertIn("delayMs: FOLLOW_OVERVIEW_DELAY_MS", html)
+        self.assertIn("slowOverview: true", html)
+        # Re-enabling Follow manually or after idle must skip the 400ms wait.
+        self.assertIn("syncFollowCamera({ animate: true, force: true, delayMs: 0, slowOverview: true });", html)
+        # Log-space zoom interpolation keeps zoom speed perceptually uniform.
+        self.assertIn("Math.log(cameraTween.targetZoom) - Math.log(cameraTween.startZoom)", html)
+
 
 if __name__ == "__main__":
     unittest.main()

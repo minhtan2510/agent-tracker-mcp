@@ -1731,9 +1731,25 @@ let panY = 0;
 let followMode = true;
 let followManuallyDisabled = false;
 let followResumeTimer = null;
+let followOverviewTimer = null;
 let motionRafId = null;
 let lastMotionTs = 0;
 let panelRecenteringUntil = 0;
+const cameraTween = {
+  active: false,
+  startTs: 0,
+  durationMs: 0,
+  startZoom: 1,
+  targetZoom: 1,
+  startCx: 0,
+  startCy: 0,
+  targetCx: 0,
+  targetCy: 0,
+  pivotX: 0,
+  pivotY: 0,
+  targetPanX: 0,
+  targetPanY: 0,
+};
 const cameraSpring = {
   panX: { v: 0, vel: 0 },
   panY: { v: 0, vel: 0 },
@@ -2339,7 +2355,17 @@ function buildAgentGraph(wf) {
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.0;
 const FOLLOW_IDLE_RESUME_MS = 5000;
+const FOLLOW_OVERVIEW_DELAY_MS = 400;
+const FOLLOW_OVERVIEW_ZOOM_DURATION_MS = 900;
+const FOLLOW_OVERVIEW_EASE = { x1: 0, y1: 0, cx1: 0.45, cy1: 0, cx2: 0.25, cy2: 1, x2: 1, y2: 1 };
 const followBtnEl = document.getElementById('follow-btn');
+
+function clearFollowOverviewTimer() {
+  if (followOverviewTimer) {
+    clearTimeout(followOverviewTimer);
+    followOverviewTimer = null;
+  }
+}
 
 function updateFollowBtn() {
   if (!followBtnEl) return;
@@ -2381,7 +2407,7 @@ function stopMotionLoop() {
 }
 
 function syncStageMotionHints() {
-  const camActive = cameraSpring.active || dragging;
+  const camActive = cameraSpring.active || cameraTween.active || dragging;
   canvasArea.classList.toggle('camera-moving', camActive);
   const isPurePan = dragging || (
     cameraSpring.active
@@ -2392,6 +2418,8 @@ function syncStageMotionHints() {
 }
 
 function cancelCameraTween() {
+  clearFollowOverviewTimer();
+  cameraTween.active = false;
   cameraSpring.active = false;
   cameraSpring.anchor = null;
   cameraSpring.panOmega = CAM_PAN_OMEGA;
@@ -2422,6 +2450,73 @@ function applyTransform(animate = false) {
   commitStageTransform();
 }
 
+function solveCubicBezierY(pts, progress) {
+  const x = Math.min(1, Math.max(0, progress));
+  if (x <= 0 || x >= 1) return x;
+  let lo = 0;
+  let hi = 1;
+  let mid = x;
+  for (let i = 0; i < 14; i++) {
+    mid = (lo + hi) * 0.5;
+    if (evalCubicBezier(pts, mid).x < x) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return evalCubicBezier(pts, mid).y;
+}
+
+function animateCameraOverviewTo(targetPanX, targetPanY, targetZoom, durationMs = FOLLOW_OVERVIEW_ZOOM_DURATION_MS) {
+  const clampedZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +targetZoom.toFixed(4)));
+  const sameTarget = Math.abs(targetPanX - panX) < 0.35
+    && Math.abs(targetPanY - panY) < 0.35
+    && Math.abs(clampedZoom - zoom) < 0.0003;
+  if (prefersReducedMotion() || durationMs <= 0 || sameTarget) {
+    panX = targetPanX;
+    panY = targetPanY;
+    zoom = clampedZoom;
+    cancelCameraTween();
+    commitStageTransform();
+    return;
+  }
+
+  const cw = canvasArea.clientWidth;
+  const ch = canvasArea.clientHeight;
+  const pivotX = cw / 2;
+  const pivotY = (ch - 32) / 2;
+  const safeStartZoom = Math.max(MIN_ZOOM, zoom);
+
+  clearFollowOverviewTimer();
+  cameraSpring.active = false;
+  cameraSpring.anchor = null;
+  cameraSpring.panX.v = panX;
+  cameraSpring.panY.v = panY;
+  cameraSpring.zoom.v = zoom;
+  cameraSpring.panX.vel = 0;
+  cameraSpring.panY.vel = 0;
+  cameraSpring.zoom.vel = 0;
+  cameraSpring.tx = targetPanX;
+  cameraSpring.ty = targetPanY;
+  cameraSpring.tz = clampedZoom;
+
+  cameraTween.startTs = 0;
+  cameraTween.durationMs = durationMs;
+  cameraTween.startZoom = safeStartZoom;
+  cameraTween.targetZoom = clampedZoom;
+  cameraTween.pivotX = pivotX;
+  cameraTween.pivotY = pivotY;
+  cameraTween.startCx = (pivotX - panX) / safeStartZoom;
+  cameraTween.startCy = (pivotY - panY) / safeStartZoom;
+  cameraTween.targetCx = (pivotX - targetPanX) / clampedZoom;
+  cameraTween.targetCy = (pivotY - targetPanY) / clampedZoom;
+  cameraTween.targetPanX = targetPanX;
+  cameraTween.targetPanY = targetPanY;
+  cameraTween.active = true;
+  syncStageMotionHints();
+  ensureMotionLoop();
+}
+
 function animateCameraTo(targetPanX, targetPanY, targetZoom, durationMs = 280) {
   const clampedZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +targetZoom.toFixed(4)));
   const sameTarget = Math.abs(targetPanX - panX) < 0.35
@@ -2436,6 +2531,8 @@ function animateCameraTo(targetPanX, targetPanY, targetZoom, durationMs = 280) {
     return;
   }
 
+  clearFollowOverviewTimer();
+  cameraTween.active = false;
   if (!cameraSpring.active) {
     cameraSpring.panX.v = panX;
     cameraSpring.panY.v = panY;
@@ -2500,7 +2597,7 @@ function computeRenderedCardsBounds() {
   };
 }
 
-function fitCameraToBounds(bounds, durationMs = 280) {
+function fitCameraToBounds(bounds, durationMs = 280, { useTimedEase = false } = {}) {
   const cw = canvasArea.clientWidth;
   const ch = canvasArea.clientHeight;
   const rawScale = Math.min(1, (cw - 64) / bounds.w, (ch - 104) / bounds.h);
@@ -2509,29 +2606,55 @@ function fitCameraToBounds(bounds, durationMs = 280) {
   const cy = bounds.minY + bounds.h / 2;
   const nextPanX = cw / 2 - cx * nextZoom;
   const nextPanY = (ch - 32) / 2 - cy * nextZoom;
+  if (useTimedEase && durationMs > 0) {
+    animateCameraOverviewTo(nextPanX, nextPanY, nextZoom, durationMs);
+    return;
+  }
   animateCameraTo(nextPanX, nextPanY, nextZoom, durationMs);
 }
 
-function focusWorkflowOverview(animate = true) {
+function focusWorkflowOverview(animate = true, { useTimedEase = false, durationMs = 340 } = {}) {
   const bounds = computeRenderedCardsBounds();
   if (!bounds) {
     fitView(false, animate);
     return;
   }
-  fitCameraToBounds(bounds, animate ? 340 : 0);
+  fitCameraToBounds(bounds, animate ? durationMs : 0, {
+    useTimedEase: Boolean(animate && useTimedEase),
+  });
 }
 
-function syncFollowCamera({ animate = true, force = false } = {}) {
+function syncFollowCamera({ animate = true, force = false, delayMs = 0, slowOverview = false } = {}) {
   const wf = getSelectedWorkflow();
   if (!wf || !followMode || followManuallyDisabled) return false;
   if (isWorkflowAllStepsDone(wf)) {
     const overviewSig = `${wf.id}::overview`;
     if (force || overviewSig !== lastFocusedNodeSignature) {
+      clearFollowOverviewTimer();
       lastFocusedNodeSignature = overviewSig;
-      focusWorkflowOverview(animate);
+      if (animate && slowOverview && delayMs > 0 && !prefersReducedMotion()) {
+        const scheduledWfId = wf.id;
+        followOverviewTimer = setTimeout(() => {
+          followOverviewTimer = null;
+          const curWf = getSelectedWorkflow();
+          if (!curWf || curWf.id !== scheduledWfId) return;
+          if (!followMode || followManuallyDisabled) return;
+          if (!isWorkflowAllStepsDone(curWf)) return;
+          focusWorkflowOverview(true, {
+            useTimedEase: true,
+            durationMs: FOLLOW_OVERVIEW_ZOOM_DURATION_MS,
+          });
+        }, delayMs);
+      } else {
+        focusWorkflowOverview(animate, {
+          useTimedEase: Boolean(animate && slowOverview),
+          durationMs: slowOverview ? FOLLOW_OVERVIEW_ZOOM_DURATION_MS : 340,
+        });
+      }
     }
     return true;
   }
+  clearFollowOverviewTimer();
   const activeNode = findActiveFocusNode(lastRenderedNodes);
   if (!activeNode) return false;
   const focusSig = `${wf.id}:${activeNode.id}`;
@@ -2572,6 +2695,7 @@ function focusSelectedNode(node, animate = true, overrideZoom = null) {
 }
 
 function pauseFollowTemporarily() {
+  clearFollowOverviewTimer();
   if (followManuallyDisabled) return;
   if (followMode) {
     followMode = false;
@@ -2583,11 +2707,12 @@ function pauseFollowTemporarily() {
     if (followManuallyDisabled) return;
     followMode = true;
     updateFollowBtn();
-    syncFollowCamera({ animate: true, force: true });
+    syncFollowCamera({ animate: true, force: true, delayMs: 0, slowOverview: true });
   }, FOLLOW_IDLE_RESUME_MS);
 }
 
 function toggleFollow() {
+  clearFollowOverviewTimer();
   if (followResumeTimer) {
     clearTimeout(followResumeTimer);
     followResumeTimer = null;
@@ -2598,7 +2723,7 @@ function toggleFollow() {
   } else {
     followManuallyDisabled = false;
     followMode = true;
-    syncFollowCamera({ animate: true, force: true });
+    syncFollowCamera({ animate: true, force: true, delayMs: 0, slowOverview: true });
   }
   updateFollowBtn();
 }
@@ -2616,6 +2741,8 @@ function zoomAt(nextZoom, clientX, clientY, animate = false, zoomOmega = CAM_ZOO
   const nextPanX = anchorX - worldX * clamped;
   const nextPanY = anchorY - worldY * clamped;
   if (useSpring) {
+    clearFollowOverviewTimer();
+    cameraTween.active = false;
     if (!cameraSpring.active) {
       cameraSpring.panX.v = panX;
       cameraSpring.panY.v = panY;
@@ -2651,6 +2778,8 @@ function panCameraBy(deltaX, deltaY, animate = false, panOmega = CAM_WHEEL_PAN_O
   const baseX = cameraSpring.active ? cameraSpring.tx : panX;
   const baseY = cameraSpring.active ? cameraSpring.ty : panY;
   const baseZ = cameraSpring.active ? cameraSpring.tz : zoom;
+  clearFollowOverviewTimer();
+  cameraTween.active = false;
   if (!cameraSpring.active) {
     cameraSpring.panX.v = panX;
     cameraSpring.panY.v = panY;
@@ -3141,6 +3270,7 @@ function renderSidebar(workflows, activeId) {
         selectionClearedByUser = false;
         hasFittedWorkflowId = null;
         lastMountedGraphSignature = null;
+        cancelCameraTween();
         convOpenState.set(grp.id, true);
         if (isNarrowViewport()) closeNarrowDrawers();
         renderAll();
@@ -3380,7 +3510,30 @@ function stepUnifiedMotion(now) {
 
   let keepRunning = false;
 
-  if (cameraSpring.active) {
+  if (cameraTween.active) {
+    if (!cameraTween.startTs) cameraTween.startTs = now;
+    const elapsed = Math.max(0, now - cameraTween.startTs);
+    const rawT = cameraTween.durationMs > 0 ? Math.min(1, elapsed / cameraTween.durationMs) : 1;
+    const eased = solveCubicBezierY(FOLLOW_OVERVIEW_EASE, rawT);
+    if (rawT >= 1) {
+      panX = cameraTween.targetPanX;
+      panY = cameraTween.targetPanY;
+      zoom = cameraTween.targetZoom;
+      cameraTween.active = false;
+    } else {
+      zoom = Math.exp(
+        Math.log(cameraTween.startZoom)
+        + (Math.log(cameraTween.targetZoom) - Math.log(cameraTween.startZoom)) * eased
+      );
+      const cx = cameraTween.startCx + (cameraTween.targetCx - cameraTween.startCx) * eased;
+      const cy = cameraTween.startCy + (cameraTween.targetCy - cameraTween.startCy) * eased;
+      panX = cameraTween.pivotX - cx * zoom;
+      panY = cameraTween.pivotY - cy * zoom;
+      keepRunning = true;
+    }
+    syncStageMotionHints();
+    commitStageTransform();
+  } else if (cameraSpring.active) {
     if (cameraSpring.anchor) {
       const mz = stepSpringScalar(
         cameraSpring.zoom,
@@ -4405,6 +4558,7 @@ function renderAll() {
     hasFittedWorkflowId = wf.id;
     followManuallyDisabled = false;
     followMode = true;
+    clearFollowOverviewTimer();
     if (followResumeTimer) {
       clearTimeout(followResumeTimer);
       followResumeTimer = null;
@@ -4426,7 +4580,12 @@ function renderAll() {
       }
     }
   } else if (wf && followMode && !followManuallyDisabled) {
-    syncFollowCamera({ animate: true, force: false });
+    syncFollowCamera({
+      animate: true,
+      force: false,
+      delayMs: FOLLOW_OVERVIEW_DELAY_MS,
+      slowOverview: true,
+    });
   }
 }
 
