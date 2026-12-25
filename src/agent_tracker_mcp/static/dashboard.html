@@ -1620,7 +1620,7 @@
               <code class="update-cmd-code" id="update-cmd-text">uv cache clean --force agent-tracker-mcp</code>
               <button type="button" class="update-copy-btn" id="update-copy-btn">Copy</button>
             </div>
-            <div class="update-popover-step">2. Reload lại MCP server <strong>agent-tracker</strong> trong IDE.</div>
+            <div class="update-popover-step">2. Reload lại MCP server <strong>agent-tracker</strong> trong IDE (đóng các cửa sổ IDE/tiến trình cũ đang giữ port 8765 nếu có).</div>
           </div>
         </div>
         <button
@@ -4565,8 +4565,21 @@ evtSource.onerror = () => {
 };
 
 let copyResetTimer = null;
+let updateRetryTimer = null;
 
-function checkUpdateStatus(retries = 3) {
+function scheduleUpdateRetry(retries) {
+  if (updateRetryTimer) {
+    clearTimeout(updateRetryTimer);
+    updateRetryTimer = null;
+  }
+  if (retries <= 0) return;
+  updateRetryTimer = setTimeout(() => {
+    updateRetryTimer = null;
+    checkUpdateStatus(retries - 1);
+  }, 1500);
+}
+
+function checkUpdateStatus(retries = 5) {
   const wrap = document.getElementById('update-wrap');
   const pill = document.getElementById('update-pill');
   const popover = document.getElementById('update-popover');
@@ -4574,12 +4587,17 @@ function checkUpdateStatus(retries = 3) {
   const copyBtn = document.getElementById('update-copy-btn');
   if (!wrap || !pill || !popover || !cmdEl || !copyBtn) return;
 
+  if (updateRetryTimer) {
+    clearTimeout(updateRetryTimer);
+    updateRetryTimer = null;
+  }
+
   fetch('/api/update-status')
     .then(r => r.json())
     .then(info => {
-      if (!info || !info.checked) {
-        if (retries > 0) setTimeout(() => checkUpdateStatus(retries - 1), 1500);
-        return;
+      if (!info || !info.checked || info.checking) {
+        scheduleUpdateRetry(retries);
+        if (!info || !info.update_available) return;
       }
       if (!info.update_available) {
         pill.hidden = true;
@@ -4650,7 +4668,10 @@ function checkUpdateStatus(retries = 3) {
     })
     .catch(() => {});
 }
-checkUpdateStatus(3);
+checkUpdateStatus(5);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) checkUpdateStatus(5);
+});
 
 function setupAppleScrollContainers() {
   const containers = document.querySelectorAll('.sidebar-inner, .insp-body');

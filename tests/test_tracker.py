@@ -10,6 +10,7 @@ import queue
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -37,6 +38,9 @@ from agent_tracker_mcp.installer import (
 from agent_tracker_mcp.server import (
     MAX_POST_BODY_BYTES,
     MAX_SSE_CLIENTS,
+    UPDATE_CHECK_ERROR_TTL_SECONDS,
+    UPDATE_CHECK_TTL_SECONDS,
+    UPDATE_REFRESH_COOLDOWN_SECONDS,
     TrackerRuntime,
     _ReusableThreadingHTTPServer,
     get_config_from_env,
@@ -2091,6 +2095,129 @@ class SwarmAndSubagentWorkflowTests(unittest.TestCase):
             ):
                 entry_linux = build_server_entry(local=False)
         self.assertEqual(entry_linux["command"], "uv")
+
+    def test_update_check_ttl_refresh_cooldown_and_error_diagnostics(self) -> None:
+        self.assertEqual(TrackerRuntime._classify_update_error(TimeoutError("slow")), "timeout")
+        self.assertEqual(TrackerRuntime._classify_update_error(socket.timeout("slow")), "timeout")
+        self.assertEqual(TrackerRuntime._classify_update_error(ssl.SSLError("cert")), "ssl_error")
+        self.assertEqual(
+            TrackerRuntime._classify_update_error(urllib.error.URLError(ssl.SSLError("cert"))),
+            "ssl_error",
+        )
+        self.assertEqual(
+            TrackerRuntime._classify_update_error(urllib.error.URLError(TimeoutError("slow"))),
+            "timeout",
+        )
+        http_err = urllib.error.HTTPError("https://example.com", 403, "Forbidden", None, None)  # type: ignore[arg-type]
+        try:
+            self.assertEqual(TrackerRuntime._classify_update_error(http_err), "http_403")
+        finally:
+            http_err.close()
+        self.assertEqual(TrackerRuntime._classify_update_error(ValueError("bad json")), "invalid_response")
+        self.assertEqual(TrackerRuntime._classify_update_error(urllib.error.URLError("offline")), "network_error")
+
+        rt = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        rt._get_local_commit_sha = lambda: ""  # type: ignore[method-assign]
+        no_sha = rt.check_for_updates()
+        self.assertTrue(no_sha["checked"])
+        self.assertFalse(no_sha["checking"])
+        self.assertFalse(no_sha["update_available"])
+        self.assertEqual(no_sha["error"], "no_local_sha")
+        self.assertRegex(no_sha["checked_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+        rt._get_local_commit_sha = lambda: "1111111aaaaaaa"  # type: ignore[method-assign]
+        rt._fetch_remote_commit_sha = lambda url="", timeout=6.0: "2222222bbbbbbb"  # type: ignore[method-assign]
+        ok_status = rt.check_for_updates()
+        self.assertTrue(ok_status["update_available"])
+        self.assertEqual(ok_status["remote_sha"], "2222222")
+        self.assertEqual(ok_status["error"], "")
+
+        # Transient error preserves last known valid remote_sha / update_available.
+        def _boom() -> str:
+            raise TimeoutError("timed out")
+
+        rt._fetch_remote_commit_sha = _boom  # type: ignore[method-assign]
+        err_status = rt.check_for_updates()
+        self.assertEqual(err_status["error"], "timeout")
+        self.assertEqual(err_status["remote_sha"], "2222222")
+        self.assertTrue(err_status["update_available"])
+
+        # TTL and refresh cooldown checks.
+        with rt._update_lock:
+            base = 1000.0
+            rt._update_in_flight = False
+            rt._update_last_attempt_mono = base
+            rt._update_status["error"] = ""
+            self.assertFalse(rt._should_trigger_update_check_unlocked(base + UPDATE_CHECK_TTL_SECONDS - 1))
+            self.assertTrue(rt._should_trigger_update_check_unlocked(base + UPDATE_CHECK_TTL_SECONDS))
+            self.assertFalse(rt._should_trigger_update_check_unlocked(base + UPDATE_REFRESH_COOLDOWN_SECONDS - 1, force_refresh=True))
+            self.assertTrue(rt._should_trigger_update_check_unlocked(base + UPDATE_REFRESH_COOLDOWN_SECONDS, force_refresh=True))
+
+            rt._update_status["error"] = "timeout"
+            self.assertFalse(rt._should_trigger_update_check_unlocked(base + UPDATE_CHECK_ERROR_TTL_SECONDS - 1))
+            self.assertTrue(rt._should_trigger_update_check_unlocked(base + UPDATE_CHECK_ERROR_TTL_SECONDS))
+
+            rt._update_in_flight = True
+            self.assertFalse(rt._should_trigger_update_check_unlocked(base + UPDATE_CHECK_TTL_SECONDS + 100, force_refresh=True))
+
+        # SKIP_UPDATE_CHECK blocks even forced refresh.
+        with mock.patch.dict(os.environ, {"AGENT_TRACKER_SKIP_UPDATE_CHECK": "1"}, clear=False):
+            self.assertFalse(rt._start_update_check(force_refresh=True))
+
+        # HTTP ?refresh=1 triggers a background re-check once cooldown elapses.
+        calls = {"count": 0}
+        started_evt = threading.Event()
+        release_evt = threading.Event()
+
+        def _fake_remote() -> str:
+            calls["count"] += 1
+            started_evt.set()
+            release_evt.wait(timeout=3.0)
+            return "3333333ccccccc"
+
+        hub = TrackerRuntime(host="127.0.0.1", port=0, sse_heartbeat=1.0)
+        hub._get_local_commit_sha = lambda: "1111111aaaaaaa"  # type: ignore[method-assign]
+        hub._fetch_remote_commit_sha = _fake_remote  # type: ignore[method-assign]
+        try:
+            with mock.patch.dict(os.environ, {"AGENT_TRACKER_SKIP_UPDATE_CHECK": "1"}, clear=False):
+                self.assertTrue(hub.start())
+            with hub._update_lock:
+                hub._update_last_attempt_mono = time.monotonic() - (UPDATE_REFRESH_COOLDOWN_SECONDS + 1.0)
+                hub._update_in_flight = False
+            with urllib.request.urlopen(f"{hub._internal_url}/api/update-status?refresh=1", timeout=3.0) as resp:
+                self.assertEqual(resp.status, 200)
+                payload = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(payload["checking"])
+            self.assertTrue(started_evt.wait(timeout=3.0))
+            release_evt.set()
+            # Wait briefly for worker to release lock and update status.
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                cur = hub.get_update_status()
+                if not cur["checking"] and cur["remote_sha"] == "3333333":
+                    break
+                time.sleep(0.02)
+            final = hub.get_update_status()
+            self.assertEqual(calls["count"], 1)
+            self.assertEqual(final["remote_sha"], "3333333")
+            self.assertTrue(final["update_available"])
+            self.assertEqual(final["error"], "")
+        finally:
+            release_evt.set()
+            hub.shutdown()
+
+    def test_dashboard_update_check_retry_and_popover_copy(self) -> None:
+        html = (
+            Path(__file__).resolve().parent.parent
+            / "src"
+            / "agent_tracker_mcp"
+            / "static"
+            / "dashboard.html"
+        ).read_text(encoding="utf-8")
+        self.assertIn("if (!info || !info.checked || info.checking)", html)
+        self.assertIn("scheduleUpdateRetry(retries);", html)
+        self.assertIn("visibilitychange", html)
+        self.assertIn("đóng các cửa sổ IDE/tiến trình cũ đang giữ port 8765 nếu có", html)
 
 
 if __name__ == "__main__":

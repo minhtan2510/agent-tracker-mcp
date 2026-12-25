@@ -8,17 +8,21 @@ import json
 import os
 import queue
 import socket
+import ssl
 import sys
 import threading
+import time
+import urllib.error
 import urllib.request
 import uuid
 import webbrowser
 from collections import OrderedDict
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from agent_tracker_mcp.state import DEFAULT_AGENT_NAME, WorkflowStore
 
@@ -31,6 +35,10 @@ MAX_SSE_CLIENTS = 32
 _MAX_IDEMPOTENCY_CACHE = 256
 GITHUB_COMMIT_API = "https://api.github.com/repos/minhtan2510/agent-tracker-mcp/commits/main"
 UPDATE_COMMAND = "uv cache clean --force agent-tracker-mcp"
+UPDATE_CHECK_TTL_SECONDS = 600.0
+UPDATE_CHECK_ERROR_TTL_SECONDS = 60.0
+UPDATE_REFRESH_COOLDOWN_SECONDS = 15.0
+UPDATE_CHECK_TIMEOUT_SECONDS = 6.0
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _DASHBOARD_PATH = _STATIC_DIR / "dashboard.html"
@@ -149,12 +157,16 @@ class TrackerRuntime:
         self._server: _ReusableThreadingHTTPServer | None = None
         self._server_thread: threading.Thread | None = None
         self._is_hub = False
-        self._update_checked_started = False
+        self._update_in_flight = False
+        self._update_last_attempt_mono: float | None = None
         self._update_status: dict[str, Any] = {
             "checked": False,
+            "checking": False,
+            "checked_at": "",
             "update_available": False,
             "local_sha": "",
             "remote_sha": "",
+            "error": "",
             "update_cmd": UPDATE_COMMAND,
         }
 
@@ -194,7 +206,41 @@ class TrackerRuntime:
             return ""
 
     @staticmethod
-    def _fetch_remote_commit_sha(url: str = GITHUB_COMMIT_API, timeout: float = 3.0) -> str:
+    def _skip_update_check() -> bool:
+        """Return True when update checks are disabled via environment variable."""
+        return os.environ.get("AGENT_TRACKER_SKIP_UPDATE_CHECK", "").strip().lower() in ("1", "true", "yes")
+
+    @staticmethod
+    def _format_utc_iso(ts: float | None = None) -> str:
+        """Format a Unix timestamp as compact ISO-8601 UTC string."""
+        epoch = time.time() if ts is None else ts
+        return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    @staticmethod
+    def _classify_update_error(exc: BaseException) -> str:
+        """Map an update-check exception to a short diagnostic error code."""
+        if isinstance(exc, urllib.error.HTTPError):
+            return f"http_{exc.code}"
+        if isinstance(exc, ssl.SSLError):
+            return "ssl_error"
+        if isinstance(exc, (TimeoutError, socket.timeout)):
+            return "timeout"
+        if isinstance(exc, urllib.error.URLError):
+            reason = exc.reason
+            if isinstance(reason, ssl.SSLError):
+                return "ssl_error"
+            if isinstance(reason, (TimeoutError, socket.timeout)):
+                return "timeout"
+            return "network_error"
+        if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError, ValueError)):
+            return "invalid_response"
+        return "network_error"
+
+    @staticmethod
+    def _fetch_remote_commit_sha(
+        url: str = GITHUB_COMMIT_API,
+        timeout: float = UPDATE_CHECK_TIMEOUT_SECONDS,
+    ) -> str:
         """Fetch the latest commit SHA on main from GitHub API."""
         req = urllib.request.Request(
             url,
@@ -206,47 +252,120 @@ class TrackerRuntime:
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        return str(data.get("sha") or "").strip()
+        if not isinstance(data, dict):
+            raise ValueError("Unexpected GitHub API payload.")
+        sha = str(data.get("sha") or "").strip()
+        if not sha:
+            raise ValueError("Missing commit sha in GitHub API payload.")
+        return sha
 
     def check_for_updates(self) -> dict[str, Any]:
-        """Compare installed Git commit SHA with GitHub main once on startup."""
+        """Compare installed Git commit SHA with GitHub main and cache status."""
         local_sha = self._get_local_commit_sha()
+        short_local = local_sha[:7] if local_sha else ""
         remote_sha = ""
-        if local_sha:
+        error_code = ""
+        if not local_sha:
+            error_code = "no_local_sha"
+        else:
             try:
                 remote_sha = self._fetch_remote_commit_sha()
-            except Exception:
+            except Exception as exc:
                 remote_sha = ""
-        status = {
-            "checked": True,
-            "update_available": bool(local_sha and remote_sha and local_sha != remote_sha),
-            "local_sha": local_sha[:7] if local_sha else "",
-            "remote_sha": remote_sha[:7] if remote_sha else "",
-            "update_cmd": UPDATE_COMMAND,
-        }
-        with self._update_lock:
-            self._update_status = status
-        return dict(status)
+                error_code = self._classify_update_error(exc)
 
-    def get_update_status(self) -> dict[str, Any]:
-        """Return the cached startup update check result."""
+        checked_at = self._format_utc_iso()
+        now_mono = time.monotonic()
+        with self._update_lock:
+            prev = self._update_status
+            if not local_sha:
+                short_remote = ""
+                update_available = False
+            elif not error_code:
+                short_remote = remote_sha[:7] if remote_sha else ""
+                update_available = bool(short_local and short_remote and short_local != short_remote)
+            elif prev.get("local_sha") == short_local and prev.get("remote_sha"):
+                # Keep the last known valid remote SHA during transient network failures.
+                short_remote = str(prev["remote_sha"])
+                update_available = bool(prev.get("update_available", False))
+            else:
+                short_remote = ""
+                update_available = False
+
+            status = {
+                "checked": True,
+                "checking": False,
+                "checked_at": checked_at,
+                "update_available": update_available,
+                "local_sha": short_local,
+                "remote_sha": short_remote,
+                "error": error_code,
+                "update_cmd": UPDATE_COMMAND,
+            }
+            self._update_status = status
+            self._update_last_attempt_mono = now_mono
+            self._update_in_flight = False
+            return dict(status)
+
+    def _run_update_check_worker(self) -> None:
+        """Background worker wrapper ensuring _update_in_flight is always cleared."""
+        try:
+            self.check_for_updates()
+        finally:
+            with self._update_lock:
+                self._update_in_flight = False
+                self._update_status["checking"] = False
+
+    def _should_trigger_update_check_unlocked(
+        self,
+        now_mono: float,
+        *,
+        force_refresh: bool = False,
+    ) -> bool:
+        """Return True if a background update check should start (caller holds _update_lock)."""
+        if self._update_in_flight:
+            return False
+        if self._update_last_attempt_mono is None:
+            return True
+        elapsed = now_mono - self._update_last_attempt_mono
+        if force_refresh:
+            return elapsed >= UPDATE_REFRESH_COOLDOWN_SECONDS
+        ttl = UPDATE_CHECK_ERROR_TTL_SECONDS if self._update_status.get("error") else UPDATE_CHECK_TTL_SECONDS
+        return elapsed >= ttl
+
+    def get_update_status(
+        self,
+        *,
+        trigger_check: bool = False,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        """Return cached update status, optionally triggering a background TTL re-check."""
+        if trigger_check:
+            self._start_update_check(force_refresh=force_refresh)
         with self._update_lock:
             return dict(self._update_status)
 
-    def _start_update_check(self) -> None:
-        """Run the GitHub update check once in a background daemon thread."""
-        if os.environ.get("AGENT_TRACKER_SKIP_UPDATE_CHECK", "").strip().lower() in ("1", "true", "yes"):
+    def _start_update_check(self, *, force_refresh: bool = False) -> bool:
+        """Start a single-flight background GitHub check when due or forced."""
+        if self._skip_update_check():
             with self._update_lock:
                 self._update_status["checked"] = True
-            return
-        if self._update_checked_started:
-            return
-        self._update_checked_started = True
+                self._update_status["checking"] = False
+            return False
+        with self._update_lock:
+            if not self._should_trigger_update_check_unlocked(
+                time.monotonic(),
+                force_refresh=force_refresh,
+            ):
+                return False
+            self._update_in_flight = True
+            self._update_status["checking"] = True
         threading.Thread(
-            target=self.check_for_updates,
+            target=self._run_update_check_worker,
             name="agent-tracker-update-check",
             daemon=True,
         ).start()
+        return True
 
     @staticmethod
     def _enqueue_sse_payload(clients: list[queue.Queue[str | None]], payload: str) -> None:
@@ -499,7 +618,12 @@ class TrackerRuntime:
                     body = runtime.store.get_snapshot_json().encode("utf-8")
                     self._send_bytes(200, "application/json; charset=utf-8", body)
                 elif path == "/api/update-status":
-                    self._send_json(200, runtime.get_update_status())
+                    qs = parse_qs(urlsplit(self.path).query)
+                    force_refresh = qs.get("refresh", [""])[0].strip().lower() in ("1", "true", "yes")
+                    self._send_json(
+                        200,
+                        runtime.get_update_status(trigger_check=True, force_refresh=force_refresh),
+                    )
                 elif path == "/events":
                     client_q: queue.Queue[str | None] = queue.Queue(maxsize=64)
                     initial = ""
